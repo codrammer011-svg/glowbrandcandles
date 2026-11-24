@@ -85,6 +85,9 @@ require_once GLOW_FC_DIR . 'includes/shipping/lower-48.php';
 require_once GLOW_FC_DIR . 'includes/shipping/ship-to-group-order-email.php';
 require_once GLOW_FC_DIR . 'includes/shipping/shipstation-address-line2.php';
 
+/** Website form emails: Reply-To goes to the visitor's email. */
+require_once GLOW_FC_DIR . 'includes/email/form-reply-to.php';
+
 /**
  * Recompute the online-store profit deduction on checkout via a hook (was in the
  * "Custom Checkout Page" page template, which no longer runs under Elementor).
