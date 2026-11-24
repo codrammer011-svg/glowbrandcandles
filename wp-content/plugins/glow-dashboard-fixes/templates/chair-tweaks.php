@@ -470,10 +470,8 @@ function glow_rr_data( $fid ) {
 		if ( 'Catlog' === $type && $is_fr ) {
 			/* brochure orders placed by the chairperson — only settled statuses, like the report */
 			if ( ! in_array( $status, array( 'completed', 'processing', 'on-hold' ), true ) ) { continue; }
-			$pct = ( $qty >= $min || 'Yes' === (string) $o->get_meta( 'new_catalog_order_50_percent' ) ) ? 50 : 40; // same rule as the Catalogue Sale table
+			if ( 'Yes' === (string) $o->get_meta( 'new_catalog_order_50_percent' ) ) { $d['force50'] = true; }
 			$d['broch_sales']  += $sub;
-			$d['broch_profit'] += $sub * $pct / 100;
-			$d['broch_charge'] += $sub - ( $sub * $pct / 100 );
 			$d['broch_qty']    += $qty;
 			$d['broch_orders']++;
 		} elseif ( 'ship-to-school' === $type && ! $is_fr ) {
@@ -488,8 +486,12 @@ function glow_rr_data( $fid ) {
 		}
 	}
 	foreach ( $group_rows as $g ) { $d['group_sales'] += $g['net']; $d['group_qty'] += $g['qty']; $d['group_orders']++; }
-	$d['group_pct']    = ( $d['broch_qty'] + $d['group_qty'] ) >= $min ? 50 : 40;
+	/* Profit rule (Nov 2026): brochure + ship-to-group share one rate — 40%, or 50% once the
+	   group's combined brochure + ship-to-group items reach GLOW_BROCHURE_PROFIT_MIN_ITEMS. */
+	$d['group_pct']    = ( ( $d['broch_qty'] + $d['group_qty'] ) >= $min || ! empty( $d['force50'] ) ) ? 50 : 40;
 	$d['group_profit'] = $d['group_sales'] * $d['group_pct'] / 100;
+	$d['broch_profit'] = $d['broch_sales'] * $d['group_pct'] / 100;
+	$d['broch_charge'] = $d['broch_sales'] - $d['broch_profit'];
 
 	$d['credits']  = $d['online_profit'] + $d['group_profit'];   // online store credits
 	$d['charges']  = $d['broch_charge'];                          // brochure invoice
@@ -594,3 +596,262 @@ add_action( 'wp_footer', function () {
 	</script>
 	<?php
 }, 40 );
+
+/* ======================================================================
+   Seller Profit Report  (added by Sachin, Nov 2026 — prefix glow_spr_)
+   /fundraiser-profit-report/  — per-seller Ship-to-Home / Ship-to-Group /
+   Brochure sales, items and profit, with group totals. Printable.
+   Profit rule (Nov 2026): ship-to-home always 40%; brochure + ship-to-group
+   40% if the GROUP sold < GLOW_BROCHURE_PROFIT_MIN_ITEMS of those items,
+   50% from that many items on.
+   ====================================================================== */
+
+function glow_spr_min_items() {
+	return defined( 'GLOW_BROCHURE_PROFIT_MIN_ITEMS' ) ? (int) GLOW_BROCHURE_PROFIT_MIN_ITEMS : 150;
+}
+
+/** Registered sellers of a fundraiser: id => name. */
+function glow_spr_sellers( $fid ) {
+	$out = array();
+	$ids = get_users( array( 'meta_key' => 'user_registration_seller_fundraiser', 'meta_value' => $fid, 'fields' => 'ID', 'number' => -1 ) );
+	foreach ( $ids as $sid ) {
+		$n = trim( get_user_meta( $sid, 'first_name', true ) . ' ' . get_user_meta( $sid, 'last_name', true ) );
+		if ( '' === $n ) { $u = get_userdata( $sid ); $n = $u ? $u->display_name : ( 'Seller #' . $sid ); }
+		$out[ (int) $sid ] = $n;
+	}
+	return $out;
+}
+
+function glow_spr_norm( $s ) {
+	return trim( preg_replace( '/\s+/', ' ', strtolower( (string) $s ) ) );
+}
+
+/** Build the per-seller table. */
+function glow_spr_data( $fid ) {
+	$min     = glow_spr_min_items();
+	$sellers = glow_spr_sellers( $fid );
+	$byname  = array();
+	foreach ( $sellers as $sid => $n ) { $byname[ glow_spr_norm( $n ) ] = $sid; }
+
+	$rows = array(); // key => row
+	$blank = array( 'name' => '', 'sid' => 0, 'home' => 0.0, 'group' => 0.0, 'broch' => 0.0, 'home_q' => 0, 'group_q' => 0, 'broch_q' => 0, 'orders' => 0, 'registered' => false );
+	foreach ( $sellers as $sid => $n ) { $rows[ 'u' . $sid ] = array_merge( $blank, array( 'name' => $n, 'sid' => $sid, 'registered' => true ) ); }
+
+	$key_for = function ( $sid_raw, $custom ) use ( &$rows, $byname, $blank ) {
+		$sid_raw = trim( (string) $sid_raw ); $custom = trim( (string) $custom );
+		if ( is_numeric( $sid_raw ) && (int) $sid_raw > 0 ) {
+			$k = 'u' . (int) $sid_raw;
+			if ( ! isset( $rows[ $k ] ) ) {
+				$u = get_userdata( (int) $sid_raw );
+				$n = $u ? trim( get_user_meta( $u->ID, 'first_name', true ) . ' ' . get_user_meta( $u->ID, 'last_name', true ) ) : '';
+				$rows[ $k ] = array_merge( $blank, array( 'name' => $n ? $n : ( $u ? $u->display_name : 'Seller #' . $sid_raw ), 'sid' => (int) $sid_raw ) );
+			}
+			return $k;
+		}
+		$name = $custom ? $custom : ( $sid_raw && 'No-seller' !== $sid_raw ? $sid_raw : '' );
+		if ( '' !== $name ) {
+			$nk = glow_spr_norm( $name );
+			if ( isset( $byname[ $nk ] ) ) { return 'u' . $byname[ $nk ]; }
+			$k = 'n' . $nk;
+			if ( ! isset( $rows[ $k ] ) ) { $rows[ $k ] = array_merge( $blank, array( 'name' => $name . ' (not registered)' ) ); }
+			return $k;
+		}
+		if ( ! isset( $rows['none'] ) ) { $rows['none'] = array_merge( $blank, array( 'name' => 'No seller' ) ); }
+		return 'none';
+	};
+
+	$force50   = false; // set when a brochure order carries the module's 50% flag (new_catalog_order_50_percent)
+	$closed_at = (string) get_user_meta( $fid, 'user_close_out_date_inactive', true );
+	$is_closed = 2 === (int) get_user_meta( $fid, 'user_action_status', true ) && '' !== $closed_at;
+
+	$orders = wc_get_orders( array(
+		'limit'      => -1,
+		'status'     => array( 'completed', 'processing', 'on-hold', 'waiting-call', 'processing-call' ),
+		'meta_key'   => 'fundraiser_field',
+		'meta_value' => (string) $fid,
+	) );
+	foreach ( $orders as $o ) {
+		if ( $is_closed && $o->get_date_created() && $o->get_date_created()->date( 'Y-m-d H:i:s' ) > $closed_at ) { continue; }
+		$status = $o->get_status();
+		$type   = (string) $o->get_meta( 'wc_order_type' );
+		$is_fr  = (int) $o->get_customer_id() === (int) $fid;
+		$sub    = (float) $o->get_subtotal();
+		$disc   = (float) $o->get_total_discount();
+		$net    = $disc > 0 ? $sub - $disc : $sub;
+
+		if ( 'Catlog' === $type && $is_fr ) {
+			if ( ! in_array( $status, array( 'completed', 'processing', 'on-hold' ), true ) ) { continue; }
+			/* brochure order: each line is tagged with the seller's name */
+			if ( 'Yes' === (string) $o->get_meta( 'new_catalog_order_50_percent' ) ) { $force50 = true; }
+			$touched = array();
+			foreach ( $o->get_items() as $it ) {
+				$sname = (string) $it->get_meta( '_wdm_seller_name' );
+				if ( '' === $sname ) { $sname = (string) $it->get_meta( '_wdm_seller_display' ); }
+				$k = $key_for( $sname ? '' : $o->get_meta( 'wc_seller_field' ), $sname ? $sname : $o->get_meta( 'wc_seller_field_custom' ) );
+				$rows[ $k ]['broch']   += (float) $it->get_subtotal();
+				$rows[ $k ]['broch_q'] += (int) $it->get_quantity();
+				$touched[ $k ] = 1;
+			}
+			foreach ( array_keys( $touched ) as $k ) { $rows[ $k ]['orders']++; }
+		} elseif ( 'ship-to-school' === $type && ! $is_fr ) {
+			/* ship-to-group: waiting-call + ship_with_catalog, like the Sales report (merged orders excluded) */
+			if ( 'waiting-call' !== $status || 1 !== (int) $o->get_meta( 'ship_with_catalog' ) || $o->get_meta( 'ship_orders_ids' ) ) { continue; }
+			$k = $key_for( $o->get_meta( 'wc_seller_field' ), $o->get_meta( 'wc_seller_field_custom' ) );
+			$q = 0; foreach ( $o->get_items() as $it ) { $q += (int) $it->get_quantity(); }
+			$rows[ $k ]['group'] += $net; $rows[ $k ]['group_q'] += $q; $rows[ $k ]['orders']++;
+		} elseif ( ! $is_fr && in_array( $status, array( 'completed', 'processing', 'on-hold' ), true ) ) {
+			/* ship-to-home */
+			$k = $key_for( $o->get_meta( 'wc_seller_field' ), $o->get_meta( 'wc_seller_field_custom' ) );
+			$q = 0; foreach ( $o->get_items() as $it ) { $q += (int) $it->get_quantity(); }
+			$rows[ $k ]['home'] += $net; $rows[ $k ]['home_q'] += $q; $rows[ $k ]['orders']++;
+		}
+	}
+
+	/* group totals + applied percentage */
+	$tot = array( 'home' => 0.0, 'group' => 0.0, 'broch' => 0.0, 'home_q' => 0, 'group_q' => 0, 'broch_q' => 0, 'orders' => 0, 'profit' => 0.0, 'sales' => 0.0, 'items' => 0 );
+	foreach ( $rows as $r ) { foreach ( array( 'home', 'group', 'broch', 'home_q', 'group_q', 'broch_q', 'orders' ) as $f ) { $tot[ $f ] += $r[ $f ]; } }
+	$bs_items = $tot['group_q'] + $tot['broch_q'];
+	$pct_bs   = ( $bs_items >= $min || $force50 ) ? 50 : 40;
+	foreach ( $rows as $k => $r ) {
+		$rows[ $k ]['sales']  = $r['home'] + $r['group'] + $r['broch'];
+		$rows[ $k ]['items']  = $r['home_q'] + $r['group_q'] + $r['broch_q'];
+		$rows[ $k ]['profit'] = $r['home'] * 0.40 + ( $r['group'] + $r['broch'] ) * $pct_bs / 100;
+		$tot['sales'] += $rows[ $k ]['sales']; $tot['items'] += $rows[ $k ]['items']; $tot['profit'] += $rows[ $k ]['profit'];
+	}
+	uasort( $rows, function ( $a, $b ) {
+		if ( 'No seller' === $a['name'] ) { return 1; } if ( 'No seller' === $b['name'] ) { return -1; }
+		return $b['sales'] <=> $a['sales'] ?: strcasecmp( $a['name'], $b['name'] );
+	} );
+	return array( 'rows' => $rows, 'tot' => $tot, 'pct_bs' => $pct_bs, 'bs_items' => $bs_items, 'min' => $min, 'sellers' => count( $sellers ) );
+}
+
+/* ---- virtual page ---- */
+add_action( 'template_redirect', function () {
+	$path = trim( (string) parse_url( $_SERVER['REQUEST_URI'], PHP_URL_PATH ), '/' );
+	if ( 'fundraiser-profit-report' !== $path || ! function_exists( 'glow_ct_guard' ) ) { return; }
+	$fid = glow_ct_guard();
+	if ( function_exists( 'glow_vp_title' ) ) { glow_vp_title( 'Seller Profit Report' ); }
+	$d   = glow_spr_data( $fid );
+	$m   = function ( $v ) { return '$' . number_format( (float) $v, 2 ); };
+	$org = get_user_meta( $fid, 'user_registration_name_of_school_business', true );
+	$sd  = get_user_meta( $fid, 'user_registration_start_date', true );
+	$ed  = get_user_meta( $fid, 'user_registration_end_date', true );
+
+	/* CSV export */
+	if ( isset( $_GET['csv'] ) ) {
+		header( 'Content-Type: text/csv; charset=utf-8' );
+		header( 'Content-Disposition: attachment; filename="seller-profit-report-' . $fid . '.csv"' );
+		$f = fopen( 'php://output', 'w' );
+		fputcsv( $f, array( 'Seller', 'Ship to Home', 'Ship to Group', 'Brochure Sales', 'Total Sales', 'Profit', 'Items', 'Orders' ) );
+		foreach ( $d['rows'] as $r ) { fputcsv( $f, array( $r['name'], number_format( $r['home'], 2, '.', '' ), number_format( $r['group'], 2, '.', '' ), number_format( $r['broch'], 2, '.', '' ), number_format( $r['sales'], 2, '.', '' ), number_format( $r['profit'], 2, '.', '' ), $r['items'], $r['orders'] ) ); }
+		$t = $d['tot'];
+		fputcsv( $f, array( 'TOTAL', number_format( $t['home'], 2, '.', '' ), number_format( $t['group'], 2, '.', '' ), number_format( $t['broch'], 2, '.', '' ), number_format( $t['sales'], 2, '.', '' ), number_format( $t['profit'], 2, '.', '' ), $t['items'], $t['orders'] ) );
+		fclose( $f ); exit;
+	}
+
+	glow_ct_open( $fid, 'Seller Profit Report', 'What each registered seller sold — ship to home, ship to group and brochure — and the profit they earned for your group.', 'report' );
+	?>
+	<style>
+	.glow-spr-top{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:-6px 0 18px}
+	.glow-spr-top .glow-ct-btn{margin:0}
+	.glow-spr-meta{font-size:13.5px;color:#6f6c85;margin-left:auto}
+	.glow-spr-stats{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:18px}
+	.glow-spr-stat{background:#fff;border:1px solid #e8e8f0;border-radius:16px;padding:16px 18px}
+	.glow-spr-stat b{display:block;font-size:22px;font-weight:900;color:#181735}
+	.glow-spr-stat span{font-size:12.5px;color:#6f6c85;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+	.glow-spr-stat.is-profit{background:#eefaf4;border-color:#bfe9d6}.glow-spr-stat.is-profit b{color:#0d6b50}
+	.glow-spr-rule{background:#fff8e6;border:1px solid #ffe3a0;border-radius:14px;padding:12px 16px;font-size:13.5px;color:#5b4a1e;margin-bottom:18px}
+	.glow-spr-rule b{color:#181735}
+	.glow-spr-table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
+	.glow-spr-table th{text-align:right;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:#8d8aa0;padding:10px 12px;border-bottom:1px solid #e8e8f0;background:#faf9fc}
+	.glow-spr-table th:first-child,.glow-spr-table td:first-child{text-align:left}
+	.glow-spr-table td{padding:12px;border-bottom:1px solid #f0eff5;text-align:right;white-space:nowrap}
+	.glow-spr-table td:first-child{font-weight:700;color:#181735;white-space:normal}
+	.glow-spr-table td.is-zero{color:#b5b3c4}
+	.glow-spr-table td.is-profit{font-weight:800;color:#0d6b50}
+	.glow-spr-table tr.is-none td:first-child{color:#8d8aa0;font-style:italic}
+	.glow-spr-table tr.is-total td{font-weight:900;background:#f3f2f9;border-top:2px solid #d9d7e6;color:#181735}
+	.glow-spr-table small{display:block;font-weight:500;color:#8d8aa0;font-size:12px}
+	.glow-spr-foot{font-size:12.5px;color:#8d8aa0;margin-top:14px}
+	@media(max-width:900px){.glow-spr-stats{grid-template-columns:1fr 1fr}.glow-ct-card{overflow:auto}}
+	@media print{.glow-spr-top .glow-ct-btn,.glow-ct-back,header,footer,.glow-sms-bar,#wpadminbar{display:none !important}.glow-ct{padding:0;background:#fff}.glow-ct-card{box-shadow:none;border-color:#999;break-inside:avoid}.glow-spr-stat{border-color:#999}}
+	</style>
+	<div class="glow-spr-top">
+		<a class="glow-ct-btn is-dark" href="#" onclick="window.print();return false;">&#128424; Print report</a>
+		<a class="glow-ct-btn" href="<?php echo esc_url( add_query_arg( array( 'frid' => $fid, 'csv' => 1 ) ) ); ?>">Download CSV</a>
+		<span class="glow-spr-meta"><?php echo esc_html( $org ? $org : '' ); ?> &middot; Fund ID <?php echo (int) $fid; ?><?php if ( $sd || $ed ) : ?> &middot; <?php echo esc_html( $sd ); ?> to <?php echo esc_html( $ed ); ?><?php endif; ?> &middot; Generated <?php echo esc_html( date_i18n( 'M j, Y' ) ); ?></span>
+	</div>
+	<div class="glow-spr-stats">
+		<div class="glow-spr-stat"><b><?php echo (int) $d['sellers']; ?></b><span>Registered sellers</span></div>
+		<div class="glow-spr-stat"><b><?php echo (int) $d['tot']['items']; ?></b><span>Items sold</span></div>
+		<div class="glow-spr-stat"><b><?php echo (int) $d['tot']['orders']; ?></b><span>Orders</span></div>
+		<div class="glow-spr-stat"><b><?php echo $m( $d['tot']['sales'] ); ?></b><span>Total sales</span></div>
+		<div class="glow-spr-stat is-profit"><b><?php echo $m( $d['tot']['profit'] ); ?></b><span>Total seller profit</span></div>
+	</div>
+	<div class="glow-spr-rule">
+		<b>Profit rule applied:</b> Ship to Home = 40%. Brochure + Ship to Group = <b><?php echo (int) $d['pct_bs']; ?>%</b> because your group sold <b><?php echo (int) $d['bs_items']; ?></b> brochure + ship-to-group items (<?php echo $d['pct_bs'] >= 50 ? $d['min'] . '+ items earns 50%' : 'below ' . $d['min'] . ' items; 50% from ' . $d['min'] . ' items on'; ?>).
+	</div>
+	<div class="glow-ct-card">
+		<h3>Seller breakdown</h3>
+		<?php if ( ! $d['rows'] ) : ?><p>No sellers or sales yet.</p><?php else : ?>
+		<table class="glow-spr-table">
+			<thead><tr><th>Seller</th><th>Ship to Home</th><th>Ship to Group</th><th>Brochure Sales</th><th>Total Sales</th><th>Profit</th><th>Items</th><th>Orders</th></tr></thead>
+			<tbody>
+			<?php foreach ( $d['rows'] as $r ) : $none = 'No seller' === $r['name']; ?>
+				<tr class="<?php echo $none ? 'is-none' : ''; ?>">
+					<td><?php echo esc_html( $r['name'] ); ?><?php if ( $r['registered'] && ! $r['sales'] ) : ?><small>No sales yet</small><?php endif; ?></td>
+					<td class="<?php echo $r['home'] ? '' : 'is-zero'; ?>"><?php echo $r['home'] ? $m( $r['home'] ) : '—'; ?></td>
+					<td class="<?php echo $r['group'] ? '' : 'is-zero'; ?>"><?php echo $r['group'] ? $m( $r['group'] ) : '—'; ?></td>
+					<td class="<?php echo $r['broch'] ? '' : 'is-zero'; ?>"><?php echo $r['broch'] ? $m( $r['broch'] ) : '—'; ?></td>
+					<td><?php echo $m( $r['sales'] ); ?></td>
+					<td class="is-profit"><?php echo $m( $r['profit'] ); ?></td>
+					<td><?php echo (int) $r['items']; ?></td>
+					<td><?php echo (int) $r['orders']; ?></td>
+				</tr>
+			<?php endforeach; $t = $d['tot']; ?>
+				<tr class="is-total"><td>TOTAL</td><td><?php echo $m( $t['home'] ); ?></td><td><?php echo $m( $t['group'] ); ?></td><td><?php echo $m( $t['broch'] ); ?></td><td><?php echo $m( $t['sales'] ); ?></td><td><?php echo $m( $t['profit'] ); ?></td><td><?php echo (int) $t['items']; ?></td><td><?php echo (int) $t['orders']; ?></td></tr>
+			</tbody>
+		</table>
+		<?php endif; ?>
+		<p class="glow-spr-foot">Ship to Home and Ship to Group figures are the order totals credited to each seller (after discounts). Brochure Sales are the retail value of the brochure items entered under the seller's name. "Not registered" means the seller name was typed at checkout but doesn't match a registered seller account.</p>
+	</div>
+	<?php
+	glow_ct_close();
+	exit;
+}, 1 );
+
+/* ---- links to the report: Sales & Reports page button + dashboard tile ---- */
+add_action( 'wp_footer', function () {
+	if ( ! is_user_logged_in() ) { return; }
+	$uri = (string) $_SERVER['REQUEST_URI'];
+	$on_reports = false !== strpos( $uri, '/fundraiser-reports' );
+	$on_dash    = false !== strpos( $uri, '/fundraiser-dashboard' ) && ! $on_reports;
+	if ( ! $on_reports && ! $on_dash ) { return; }
+	$fid = function_exists( 'glow_ct_fid' ) ? glow_ct_fid() : get_current_user_id();
+	$url = esc_url( add_query_arg( 'frid', $fid, home_url( '/fundraiser-profit-report/' ) ) );
+	?>
+	<script id="glow-spr-links">
+	(function(){
+		var url = <?php echo wp_json_encode( $url ); ?>;
+		<?php if ( $on_reports ) : ?>
+		var head = document.querySelector('#glow-rr .glow-rr-head');
+		if (head && !head.querySelector('.glow-spr-link')) { var a = document.createElement('a'); a.className = 'glow-rr-print glow-spr-link'; a.href = url; a.textContent = 'Seller Profit Report →'; a.style.cssText = 'background:#ec0f63;color:#fff !important;border-color:#ec0f63;margin-right:8px'; head.insertBefore(a, head.querySelector('.glow-rr-print')); }
+		<?php else : ?>
+		/* Additional Tools: clone the last tile and point it at the report */
+		var h = Array.prototype.slice.call(document.querySelectorAll('h1,h2,h3,h4')).filter(function(x){ return /additional tools/i.test(x.textContent); })[0];
+		var grid = null, n = h;
+		while (h && n && !grid) { n = n.nextElementSibling; if (n && n.querySelectorAll('a').length > 1) { grid = n; } if (!n && h.parentNode) { h = h.parentNode; n = h; } }
+		if (grid && !grid.querySelector('.glow-spr-tile')) {
+			var tiles = grid.querySelectorAll('a'); var ref = tiles[tiles.length - 1]; var tile = ref.cloneNode(true);
+			tile.classList.add('glow-spr-tile'); tile.href = url; tile.removeAttribute('target');
+			var txt = null, walk = document.createTreeWalker(tile, NodeFilter.SHOW_TEXT); var t;
+			while ((t = walk.nextNode())) { if (t.textContent.trim()) { if (!txt) { txt = t; t.textContent = 'Seller Profit Report'; } else { t.textContent = ''; } } }
+			if (!txt) { tile.textContent = 'Seller Profit Report'; }
+			var ic = tile.querySelector('svg, i, img, [class*="icon"]'); if (ic && ic.parentNode && ic.parentNode !== tile) { ic.parentNode.style.background = '#0d6b50'; }
+			(ref.parentNode === grid ? grid : ref.parentNode.parentNode).appendChild(ref.parentNode === grid ? tile : (function(){ var w = ref.parentNode.cloneNode(false); w.appendChild(tile); return w; })());
+		}
+		<?php endif; ?>
+	})();
+	</script>
+	<?php
+}, 45 );
