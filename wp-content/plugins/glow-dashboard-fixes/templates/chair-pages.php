@@ -488,11 +488,26 @@ function glow_cp_create_replacement_order( $original, $claimed, $notes ) {
 
 		// Replacements are not sales: keep stock where it is when the order goes to Processing.
 		$repl->get_data_store()->set_stock_reduced( $repl->get_id(), true );
-		$repl->set_status( 'processing', 'Replacement Order for order #' . $original->get_id() . ', created from a missing / damaged report. No charge.' );
-		$repl->save();
 	} catch ( Throwable $e ) {
 		$original->add_order_note( 'Could not create the replacement order: ' . $e->getMessage() );
 		return 0;
+	}
+
+	// The status is saved before the New order email runs, so a failing email (e.g. another
+	// plugin choking on an item whose product was deleted) leaves a complete order behind.
+	$level = ob_get_level();
+	try {
+		$repl->set_status( 'processing', 'Replacement Order for order #' . $original->get_id() . ', created from a missing / damaged report. No charge.' );
+		$repl->save();
+	} catch ( Throwable $e ) {
+		while ( ob_get_level() > $level ) {
+			ob_end_clean(); // drop the half-rendered email template
+		}
+		$repl = wc_get_order( $repl->get_id() );
+		if ( ! $repl->has_status( 'processing' ) ) {
+			$repl->update_status( 'processing' );
+		}
+		$repl->add_order_note( 'The New order email could not be sent: ' . $e->getMessage() . '. The order itself is complete.' );
 	}
 
 	$ids   = (array) $original->get_meta( '_glow_replacement_orders' );
