@@ -379,6 +379,50 @@ function glow_cp_claim_seller( $order, $item ) {
 }
 
 /**
+ * The lines a claim can be made against, as "orderID-itemID" => order, item, seller.
+ * A merged Ship to Group order (close out) has no sellers on its lines, so list the
+ * students' own orders from ship_orders_ids instead: each carries its seller. Sorted by
+ * seller, like the old site's claim page.
+ */
+function glow_cp_claim_lines( $order ) {
+	$ids     = array_filter( array_map( 'absint', explode( ',', (string) $order->get_meta( 'ship_orders_ids' ) ) ) );
+	$sources = $ids ? array_filter( array_map( 'wc_get_order', $ids ) ) : array( $order );
+	$lines   = array();
+	foreach ( $sources as $src ) {
+		foreach ( $src->get_items() as $item_id => $item ) {
+			$seller = glow_cp_claim_seller( $src, $item );
+			$lines[ $src->get_id() . '-' . $item_id ] = array(
+				'order'  => $src,
+				'item'   => $item,
+				'seller' => 'No seller selected' === $seller ? '' : $seller,
+			);
+		}
+	}
+	uasort( $lines, function ( $a, $b ) {
+		if ( ( '' === $a['seller'] ) !== ( '' === $b['seller'] ) ) {
+			return '' === $a['seller'] ? 1 : -1;
+		}
+		return strcasecmp( $a['seller'], $b['seller'] ) ?: $a['order']->get_id() - $b['order']->get_id();
+	} );
+	return $lines;
+}
+
+/** Names of the fundraiser's registered sellers, for lines that carry no seller. */
+function glow_cp_seller_options( $fid ) {
+	if ( function_exists( 'glow_spr_sellers' ) ) {
+		$names = array_values( glow_spr_sellers( $fid ) );
+	} else {
+		$names = array();
+		foreach ( get_users( array( 'meta_key' => 'user_registration_seller_fundraiser', 'meta_value' => $fid, 'fields' => 'ID', 'number' => -1 ) ) as $sid ) {
+			$names[] = glow_cp_user_name( $sid );
+		}
+	}
+	$names = array_unique( array_filter( array_map( 'trim', $names ) ) );
+	natcasesort( $names );
+	return array_values( $names );
+}
+
+/**
  * Create a $0 "Replacement Order" for the claimed items so it imports into ShipStation
  * (the old site did this with a single "Claim Product" line). It holds the claimed items
  * at no charge and ships to the original order's address. Stock is not reduced, and it
@@ -423,6 +467,10 @@ function glow_cp_create_replacement_order( $original, $claimed, $notes ) {
 				}
 			}
 			$line->add_meta_data( 'Replacement reason', $c['issue'] );
+			$line->add_meta_data( 'Seller', $c['seller'] );
+			if ( (int) $c['from'] !== $original->get_id() ) {
+				$line->add_meta_data( 'Student order', '#' . (int) $c['from'] );
+			}
 			$repl->add_item( $line );
 		}
 
@@ -484,13 +532,16 @@ add_action( 'template_redirect', function () {
 	}
 	$uid   = get_current_user_id();
 	$fid   = (int) $order->get_meta( 'fundraiser_field' );
-	$allow = current_user_can( 'manage_options' ) || ( $fid && $fid === $uid ) || ( (int) $order->get_customer_id() === $uid );
+	// The claim page is for the fundraiser's chairperson (as on the old site) and admins.
+	$allow = current_user_can( 'manage_options' ) || ( $fid && $fid === $uid );
 	if ( ! $allow ) {
 		wp_die( 'You do not have permission to view this order.', 'No permission', array( 'response' => 403 ) );
 	}
 
-	$saved = false;
-	$error = '';
+	$saved       = false;
+	$error       = '';
+	$claim_lines = glow_cp_claim_lines( $order );
+	$seller_opts = glow_cp_seller_options( $fid );
 	if ( 'POST' === $_SERVER['REQUEST_METHOD'] && isset( $_POST['glow_claim_nonce'] ) ) {
 		if ( ! wp_verify_nonce( $_POST['glow_claim_nonce'], 'glow_claim_' . $order->get_id() ) ) {
 			$error = 'Your session expired. Please try again.';
@@ -500,22 +551,37 @@ add_action( 'template_redirect', function () {
 			$rows    = array();
 			$claimed = array();
 			$items   = isset( $_POST['claim_qty'] ) ? (array) $_POST['claim_qty'] : array();
-			foreach ( $order->get_items() as $item_id => $item ) {
-				$q = isset( $items[ $item_id ] ) ? absint( $items[ $item_id ] ) : 0;
+			$picked  = isset( $_POST['claim_seller'] ) ? (array) $_POST['claim_seller'] : array();
+			$no_seller = array();
+			foreach ( $claim_lines as $line_key => $line ) {
+				$item = $line['item'];
+				$q    = isset( $items[ $line_key ] ) ? absint( $items[ $line_key ] ) : 0;
 				if ( $q > 0 ) {
-					$key     = isset( $_POST['claim_issue'][ $item_id ] ) ? sanitize_text_field( wp_unslash( $_POST['claim_issue'][ $item_id ] ) ) : 'missing';
+					$key     = isset( $_POST['claim_issue'][ $line_key ] ) ? sanitize_text_field( wp_unslash( $_POST['claim_issue'][ $line_key ] ) ) : 'missing';
 					$issue   = isset( $issues[ $key ] ) ? $issues[ $key ] : 'Missing';
 					$type    = function_exists( 'glow_product_type_label' ) ? glow_product_type_label( $item ) : '';
 					$product = trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( str_replace( array( '<br>', '<br/>', '<br />' ), ' ', $item->get_name() ) ) ) ) . ( '' !== $type ? ' (' . $type . ')' : '' );
-					$seller  = glow_cp_claim_seller( $order, $item );
+					// Every replaced item must belong to a seller (student), so it is clear it was ordered.
+					$seller = $line['seller'];
+					if ( '' === $seller ) {
+						$pick   = isset( $picked[ $line_key ] ) ? sanitize_text_field( wp_unslash( $picked[ $line_key ] ) ) : '';
+						$seller = in_array( $pick, $seller_opts, true ) ? $pick : '';
+					}
+					if ( '' === $seller ) {
+						$no_seller[] = $product;
+						continue;
+					}
+					$from    = $line['order']->get_id() !== $order->get_id() ? ' (order #' . $line['order']->get_id() . ')' : '';
 					$q       = min( $q, $item->get_quantity() );
-					$lines[] = sprintf( '%d x %s - %s - Seller: %s', $q, $product, $issue, $seller );
-					$rows[]  = array( $item->get_product_id(), $product, $q, $seller, $issue );
-					$claimed[] = array( 'item' => $item, 'qty' => $q, 'issue' => $issue );
+					$lines[] = sprintf( '%d x %s - %s - Seller: %s%s', $q, $product, $issue, $seller, $from );
+					$rows[]  = array( $item->get_product_id(), $product, $q, $seller . $from, $issue );
+					$claimed[] = array( 'item' => $item, 'qty' => $q, 'issue' => $issue, 'seller' => $seller, 'from' => $line['order']->get_id() );
 				}
 			}
 			$notes = isset( $_POST['claim_notes'] ) ? sanitize_textarea_field( wp_unslash( $_POST['claim_notes'] ) ) : '';
-			if ( ! $lines && '' === trim( $notes ) ) {
+			if ( $no_seller ) {
+				$error = 'Please choose the seller each item was ordered for: ' . implode( ', ', array_unique( $no_seller ) ) . '.';
+			} elseif ( ! $lines && '' === trim( $notes ) ) {
 				$error = 'Please enter a quantity for at least one item, or describe the problem.';
 			} else {
 				$me      = wp_get_current_user();
@@ -639,25 +705,53 @@ add_action( 'template_redirect', function () {
 
 	<form method="post" class="glow-cl-card">
 		<?php wp_nonce_field( 'glow_claim_' . $order->get_id(), 'glow_claim_nonce' ); ?>
-		<h3>Items in this order</h3>
+		<h3><?php echo $order->get_meta( 'ship_orders_ids' ) ? 'Items ordered by each seller' : 'Items in this order'; ?></h3>
+		<p class="glow-cl-sub" style="margin:-6px 0 14px">Replacements are only for items a seller originally ordered. Every item you report needs its seller.</p>
+		<?php $keep = ! $saved && '' !== $error; ?>
 		<div style="overflow-x:auto"><table>
 			<thead><tr><th>Product</th><th>Seller</th><th>Ordered</th><th>Qty affected</th><th>Problem</th></tr></thead>
 			<tbody>
-			<?php foreach ( $order->get_items() as $item_id => $item ) : ?>
+			<?php
+			$group = null;
+			foreach ( $claim_lines as $line_key => $line ) :
+				$item = $line['item'];
+				$k    = esc_attr( $line_key );
+				$head = '' !== $line['seller'] ? 'Seller: ' . $line['seller'] : 'No seller on the order';
+				if ( $head !== $group ) :
+					$group = $head;
+					?>
+				<tr><td colspan="5" style="padding-top:18px"><b><?php echo esc_html( $head ); ?></b></td></tr>
+				<?php endif; ?>
 				<tr>
-					<td><?php echo esc_html( trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( str_replace( array( '<br>', '<br/>', '<br />' ), ' ', $item->get_name() ) ) ) ) ); ?><?php echo function_exists( 'glow_product_type_html' ) ? glow_product_type_html( $item ) : ''; ?></td>
-					<td><?php echo esc_html( glow_cp_claim_seller( $order, $item ) ); ?></td>
+					<td><?php echo esc_html( trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( str_replace( array( '<br>', '<br/>', '<br />' ), ' ', $item->get_name() ) ) ) ) ); ?><?php echo function_exists( 'glow_product_type_html' ) ? glow_product_type_html( $item ) : ''; ?><?php if ( $line['order']->get_id() !== $order->get_id() ) : ?><br><small class="glow-cl-sub">Order #<?php echo (int) $line['order']->get_id(); ?></small><?php endif; ?></td>
+					<td>
+					<?php if ( '' !== $line['seller'] ) : ?>
+						<?php echo esc_html( $line['seller'] ); ?>
+					<?php else : $was = $keep ? sanitize_text_field( wp_unslash( $_POST['claim_seller'][ $line_key ] ?? '' ) ) : ''; ?>
+						<select name="claim_seller[<?php echo $k; ?>]" <?php disabled( $saved ); ?>>
+							<option value="">Choose seller&hellip;</option>
+							<?php foreach ( $seller_opts as $opt ) : ?><option value="<?php echo esc_attr( $opt ); ?>" <?php selected( $was, $opt ); ?>><?php echo esc_html( $opt ); ?></option><?php endforeach; ?>
+						</select>
+					<?php endif; ?>
+					</td>
 					<td><?php echo (int) $item->get_quantity(); ?></td>
-					<td><input type="number" name="claim_qty[<?php echo (int) $item_id; ?>]" min="0" max="<?php echo (int) $item->get_quantity(); ?>" value="0" <?php disabled( $saved ); ?>></td>
-					<td><select name="claim_issue[<?php echo (int) $item_id; ?>]" <?php disabled( $saved ); ?>><option value="missing">Missing</option><option value="broken">Broken / damaged</option><option value="wrong item">Wrong item</option></select></td>
+					<td><input type="number" name="claim_qty[<?php echo $k; ?>]" min="0" max="<?php echo (int) $item->get_quantity(); ?>" value="<?php echo $keep ? absint( $_POST['claim_qty'][ $line_key ] ?? 0 ) : 0; ?>" <?php disabled( $saved ); ?>></td>
+					<td><?php $was_issue = $keep ? sanitize_text_field( wp_unslash( $_POST['claim_issue'][ $line_key ] ?? '' ) ) : ''; ?><select name="claim_issue[<?php echo $k; ?>]" <?php disabled( $saved ); ?>><option value="missing">Missing</option><option value="broken" <?php selected( $was_issue, 'broken' ); ?>>Broken / damaged</option><option value="wrong item" <?php selected( $was_issue, 'wrong item' ); ?>>Wrong item</option></select></td>
 				</tr>
 			<?php endforeach; ?>
 			</tbody>
 		</table></div>
 		<label for="claim_notes">Anything else we should know?</label>
-		<textarea id="claim_notes" name="claim_notes" placeholder="e.g. Box 2 of 3 arrived crushed; 4 Vanilla candles broken." <?php disabled( $saved ); ?>></textarea>
+		<textarea id="claim_notes" name="claim_notes" placeholder="e.g. Box 2 of 3 arrived crushed; 4 Vanilla candles broken." <?php disabled( $saved ); ?>><?php echo $keep ? esc_textarea( wp_unslash( $_POST['claim_notes'] ?? '' ) ) : ''; ?></textarea>
 		<?php if ( ! $saved ) : ?><button type="submit" class="glow-cl-btn" id="glow-cl-send">Send report</button><?php endif; ?>
 	</form>
+
+	<div class="glow-cl-card">
+		<h3>Need an item that was not ordered?</h3>
+		<p style="margin:0 0 4px">A replacement can only be for an item the seller originally ordered. If a student needs an item that is not on their order, place an <b>Add On order</b> for them. It is a normal brochure order and is paid for.</p>
+		<a class="glow-cl-btn" href="<?php echo esc_url( home_url( '/digital-fall-winter-catalogue/' ) ); ?>">Place an Add On order</a>
+		<p style="margin:12px 0 0;font-size:14px">Other brochures: <a href="<?php echo esc_url( home_url( '/digital-fall-winter-catalogue/?new' ) ); ?>">Perfect Scents for Every Season</a> &middot; <a href="<?php echo esc_url( home_url( '/spring-summer-catalogue-mass-order/' ) ); ?>">Spring / Summer</a></p>
+	</div>
 	</div></div>
 	<script>
 	/* Theme scripts hijack generic submit-button clicks on this page; submit the form directly. */
