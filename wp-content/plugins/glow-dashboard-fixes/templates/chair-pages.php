@@ -378,6 +378,97 @@ function glow_cp_claim_seller( $order, $item ) {
 	return '' !== $name ? $name : 'No seller selected';
 }
 
+/**
+ * Create a $0 "Replacement Order" for the claimed items so it imports into ShipStation
+ * (the old site did this with a single "Claim Product" line). It holds the claimed items
+ * at no charge and ships to the original order's address. Stock is not reduced, and it
+ * carries no fundraiser_field, so it never counts toward a group's sales or profit.
+ * Returns the new order ID, or 0.
+ */
+function glow_cp_create_replacement_order( $original, $claimed, $notes ) {
+	// A double click or a refresh re-posts the same claim: reuse the order made for it.
+	$sig  = array( $original->get_id() );
+	foreach ( $claimed as $c ) {
+		$sig[] = $c['item']->get_id() . 'x' . $c['qty'];
+	}
+	$lock = 'glow_replacement_' . md5( implode( '|', $sig ) );
+	$done = (int) get_transient( $lock );
+	if ( $done && wc_get_order( $done ) ) {
+		return $done;
+	}
+
+	try {
+		$repl = wc_create_order( array( 'customer_id' => $original->get_customer_id(), 'created_via' => 'glow_claim' ) );
+		if ( is_wp_error( $repl ) ) {
+			return 0;
+		}
+		$repl->set_address( $original->get_address( 'billing' ), 'billing' );
+		$repl->set_address( $original->get_shipping_address_1() ? $original->get_address( 'shipping' ) : $original->get_address( 'billing' ), 'shipping' );
+
+		foreach ( $claimed as $c ) {
+			$src  = $c['item'];
+			$line = new WC_Order_Item_Product();
+			$line->set_props( array(
+				'name'         => $src->get_name(),
+				'product_id'   => $src->get_product_id(),
+				'variation_id' => $src->get_variation_id(),
+				'quantity'     => $c['qty'],
+				'tax_class'    => $src->get_tax_class(),
+				'subtotal'     => 0,
+				'total'        => 0,
+			) );
+			foreach ( $src->get_meta_data() as $meta ) {
+				if ( ! in_array( $meta->key, array( '_reduced_stock', '_restock_refunded_items' ), true ) ) {
+					$line->add_meta_data( $meta->key, $meta->value );
+				}
+			}
+			$line->add_meta_data( 'Replacement reason', $c['issue'] );
+			$repl->add_item( $line );
+		}
+
+		$ship = new WC_Order_Item_Shipping();
+		$ship->set_props( array( 'method_title' => 'Replacement Order', 'method_id' => 'glow_replacement', 'total' => 0 ) );
+		$repl->add_item( $ship );
+
+		$repl->set_payment_method_title( 'No charge (replacement)' );
+		$repl->set_customer_note( trim( 'Replacement Order for order #' . $original->get_id() . ' (missing / damaged items, no charge). ' . $notes ) );
+		$repl->update_meta_data( 'wc_order_type', 'Replacement' );
+		$repl->update_meta_data( '_glow_replacement_for', $original->get_id() );
+		$repl->update_meta_data( '_glow_replacement_fundraiser', (int) $original->get_meta( 'fundraiser_field' ) );
+		$repl->calculate_totals( false );
+		$repl->save();
+
+		// Replacements are not sales: keep stock where it is when the order goes to Processing.
+		$repl->get_data_store()->set_stock_reduced( $repl->get_id(), true );
+		$repl->set_status( 'processing', 'Replacement Order for order #' . $original->get_id() . ', created from a missing / damaged report. No charge.' );
+		$repl->save();
+	} catch ( Throwable $e ) {
+		$original->add_order_note( 'Could not create the replacement order: ' . $e->getMessage() );
+		return 0;
+	}
+
+	$ids   = (array) $original->get_meta( '_glow_replacement_orders' );
+	$ids[] = $repl->get_id();
+	$original->update_meta_data( '_glow_replacement_orders', array_values( array_filter( $ids ) ) );
+	$original->save_meta_data();
+	$original->add_order_note( 'Replacement order #' . $repl->get_id() . ' created at no charge for the reported items.' );
+	set_transient( $lock, $repl->get_id(), 10 * MINUTE_IN_SECONDS );
+	return $repl->get_id();
+}
+
+function glow_cp_is_replacement( $order ) {
+	return $order instanceof WC_Order && 'Replacement' === $order->get_meta( 'wc_order_type' );
+}
+
+// The customer reported the problem; a "we received your order" email for the $0 order would only confuse them.
+add_filter( 'woocommerce_email_enabled_customer_processing_order', function ( $enabled, $order ) {
+	return glow_cp_is_replacement( $order ) ? false : $enabled;
+}, 20, 2 );
+
+add_filter( 'woocommerce_email_subject_new_order', function ( $subject, $order ) {
+	return glow_cp_is_replacement( $order ) ? sprintf( 'Glow Scented Candles - Replacement Order (# %d) for order #%d', $order->get_id(), (int) $order->get_meta( '_glow_replacement_for' ) ) : $subject;
+}, 20, 2 );
+
 add_action( 'template_redirect', function () {
 	$uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) $_SERVER['REQUEST_URI'] : '';
 	if ( ! preg_match( '#/my-account/view-my-order/(\d+)/?#', $uri, $m ) ) {
@@ -405,9 +496,10 @@ add_action( 'template_redirect', function () {
 			$error = 'Your session expired. Please try again.';
 		} else {
 			$issues = array( 'missing' => 'Missing', 'broken' => 'Broken / damaged', 'wrong item' => 'Wrong item' );
-			$lines  = array();
-			$rows   = array();
-			$items  = isset( $_POST['claim_qty'] ) ? (array) $_POST['claim_qty'] : array();
+			$lines   = array();
+			$rows    = array();
+			$claimed = array();
+			$items   = isset( $_POST['claim_qty'] ) ? (array) $_POST['claim_qty'] : array();
 			foreach ( $order->get_items() as $item_id => $item ) {
 				$q = isset( $items[ $item_id ] ) ? absint( $items[ $item_id ] ) : 0;
 				if ( $q > 0 ) {
@@ -419,6 +511,7 @@ add_action( 'template_redirect', function () {
 					$q       = min( $q, $item->get_quantity() );
 					$lines[] = sprintf( '%d x %s - %s - Seller: %s', $q, $product, $issue, $seller );
 					$rows[]  = array( $item->get_product_id(), $product, $q, $seller, $issue );
+					$claimed[] = array( 'item' => $item, 'qty' => $q, 'issue' => $issue );
 				}
 			}
 			$notes = isset( $_POST['claim_notes'] ) ? sanitize_textarea_field( wp_unslash( $_POST['claim_notes'] ) ) : '';
@@ -435,6 +528,7 @@ add_action( 'template_redirect', function () {
 				$order->update_meta_data( 'claim_date', current_time( 'mysql' ) );
 				$order->save();
 				$order->add_order_note( $text, false, true );
+				$replacement_id = $claimed ? glow_cp_create_replacement_order( $order, $claimed, $notes ) : 0;
 
 				// HTML email laid out like the old site's "Order Reconciliation" claim email.
 				$ship_name = trim( $order->get_shipping_first_name() . ' ' . $order->get_shipping_last_name() );
@@ -474,6 +568,13 @@ add_action( 'template_redirect', function () {
 				}
 				if ( $notes ) {
 					$html .= '<h3><u>NOTES</u></h3><p>' . nl2br( esc_html( $notes ) ) . '</p>';
+				}
+				if ( $replacement_id ) {
+					$html .= '<h3><u>REPLACEMENT ORDER</u></h3><p><a href="' . esc_url( admin_url( 'post.php?post=' . $replacement_id . '&action=edit' ) ) . '">Replacement order #' . (int) $replacement_id . '</a> was created at no charge for the items above and will import into ShipStation.</p>';
+				} elseif ( $claimed ) {
+					$html .= '<h3><u>REPLACEMENT ORDER</u></h3><p><b>The replacement order could not be created. Please create it by hand.</b></p>';
+				} else {
+					$html .= '<h3><u>REPLACEMENT ORDER</u></h3><p>None created: no items were selected.</p>';
 				}
 				$html .= '<p><a href="' . esc_url( admin_url( 'post.php?post=' . $order->get_id() . '&action=edit' ) ) . '">Open order #' . (int) $order->get_id() . ' in admin</a></p>';
 
@@ -518,7 +619,7 @@ add_action( 'template_redirect', function () {
 	<h1>Missing or Damaged Items</h1>
 	<p class="glow-cl-sub">Order #<?php echo (int) $order->get_id(); ?> &middot; Tell us what arrived missing or damaged and we will arrange replacements.</p>
 	<?php if ( $saved ) : ?>
-		<div class="glow-cl-notice">Thank you! Your report was sent to the GLOW team. We will be in touch at <?php echo esc_html( wp_get_current_user()->user_email ); ?>.</div>
+		<div class="glow-cl-notice">Thank you! Your report was sent to the GLOW team<?php echo ! empty( $replacement_id ) ? ' and replacement order #' . (int) $replacement_id . ' was created at no charge' : ''; ?>. We will be in touch at <?php echo esc_html( wp_get_current_user()->user_email ); ?>.</div>
 	<?php elseif ( $error ) : ?>
 		<div class="glow-cl-notice is-error"><?php echo esc_html( $error ); ?></div>
 	<?php elseif ( $claimed ) : ?>
