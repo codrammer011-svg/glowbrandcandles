@@ -15456,9 +15456,12 @@ add_shortcode('php_limits', 'show_php_limits');
  */
 
 /**
- * Add 3% fee for card-based payments
+ * Add 3% fee for card-based payments.
+ *
+ * Runs last so the Fundraiser Discount, Online Profits Deduction and other
+ * fees already exist, and charges 3% of the discounted product subtotal.
  */
-add_action('woocommerce_cart_calculate_fees', 'woo_add_card_processing_fee');
+add_action('woocommerce_cart_calculate_fees', 'woo_add_card_processing_fee', PHP_INT_MAX);
 
 function woo_add_card_processing_fee($cart) {
 
@@ -15493,8 +15496,16 @@ function woo_add_card_processing_fee($cart) {
 
     if ($is_card_payment) {
 
-        // Calculate 3% fee from subtotal
-        $fee = $cart->get_subtotal() * 0.03;
+        // 3% of the product subtotal after coupons and negative fees (Fundraiser
+        // Discount, Online Profits Deduction), not of the gross product subtotal.
+        $base = (float) $cart->get_subtotal() - (float) $cart->get_discount_total();
+        foreach ($cart->get_fees() as $existing_fee) {
+            if ((float) $existing_fee->amount < 0) {
+                $base += (float) $existing_fee->amount;
+            }
+        }
+
+        $fee = round(max(0, $base) * 0.03, 2);
 
         if ($fee > 0) {
             $cart->add_fee(
