@@ -14,6 +14,7 @@ function glow_bu_kind() {
 	if ( ! is_page() ) {
 		return '';
 	}
+	if ( is_page( 'sparkle-classic-brochure' ) ) { return 'sparkle_classic'; } // glow_sx Nov 2026: last year's Season to Sparkle (see sparkle-classic.php)
 	$tpl = basename( (string) get_page_template_slug() );
 	if ( 'template-summercatalog.php' === $tpl ) {
 		return 'summer';
@@ -63,7 +64,8 @@ function glow_bu_lists() {
 			'essential-oils'           => array( array( 'EO275', 'Cedarwood & Patchouli' ), array( 'EO276', 'Frankincense' ), array( 'EO277', 'Peppermint' ), array( 'EO278', 'Eucalyptus' ), array( 'EO279', 'Lavender' ), array( 'EO354', 'Holiday Cheer' ) ),
 		),
 	);
-	return apply_filters( 'glow_brochure_lists', $lists );
+	$lists = apply_filters( 'glow_brochure_lists', $lists ); // glow_sx Nov 2026: keep the filtered list in the static cache too
+	return $lists;
 }
 
 function glow_bu_norm( $s ) {
@@ -147,6 +149,7 @@ function glow_bu_page_kind() {
 	if ( ! is_page() ) {
 		return '';
 	}
+	if ( is_page( 'seller-sparkle-classic' ) || is_page( 'sparkle-classic-brochure' ) ) { return 'sparkle_classic'; } // glow_sx Nov 2026
 	$raw = (string) get_page_template_slug();
 	$tpl = basename( $raw );
 	$map = array(
@@ -304,6 +307,7 @@ add_action( 'wp_footer', function () {
 		'summer'  => array( 'Spring / Summer Brochure Order', 'Spring / Summer' ),
 		'perfect' => array( 'Perfect Scents for Every Season', 'Fall / Winter' ),
 		'sparkle' => array( 'Season to Sparkle Brochure Order', 'Fall / Winter' ),
+		'sparkle_classic' => array( 'Season to Sparkle Brochure Order (Classic)', 'Fall / Winter' ), // glow_sx Nov 2026
 	);
 	$t    = $titles[ $kind ];
 	$u    = wp_get_current_user();
@@ -425,3 +429,133 @@ add_action( 'wp_footer', function () {
 	</script>
 	<?php
 }, 30 );
+
+/**
+ * ======================================================================
+ * [glow_sx] Appended block – "Season to Sparkle" CLASSIC brochure (last year's
+ * order form).  Added Nov 2026 by Sachin, prefix glow_sx_.
+ *
+ * What it does
+ *  - Registers a 4th brochure "kind" (sparkle_classic) with last year's item
+ *    numbers (CC1…, SC18…, LM35…, RS52…, EO69…, LM76, CM800…) and prices from
+ *    the store products they map to.
+ *  - Chairperson page : /sparkle-classic-brochure/  (theme template
+ *    template-new-wintercatalog.php, same cart flow as Fall/Winter)
+ *  - Seller page      : /seller-sparkle-classic/    (plugin template glow-fall-winter)
+ *  - VISIBILITY: hidden from everyone except (a) admins, (b) a visitor who opened
+ *    the page with ?glowpreview=<key> (test link; sets a cookie), (c) fundraisers
+ *    whose user ID is in the option glow_sx_allowed_fids (comma-separated), and
+ *    their sellers. The option is EMPTY until the client names the groups.
+ * ======================================================================
+ */
+
+define( 'GLOW_SX_KIND', 'sparkle_classic' );
+define( 'GLOW_SX_CHAIR_SLUG', 'sparkle-classic-brochure' );
+define( 'GLOW_SX_SELLER_SLUG', 'seller-sparkle-classic' );
+define( 'GLOW_SX_PREVIEW_KEY', 'glow-sparkle-2025' ); // test link: /sparkle-classic-brochure/?glowpreview=glow-sparkle-2025
+
+/* ---- 1. Item list (order form, left to right, top to bottom) ---------------- */
+add_filter( 'glow_brochure_lists', function ( $lists ) {
+	$scents = array( 'Eucalyptus Rain Mint', 'Fresh Linen', 'Lavender and Chamomile', 'Stress Reliever', 'Coconut Beach', 'Mermaid Wishes & Starfish Kisses', 'Warm Vanilla Sugar', 'Mahogany Teakwood', 'Baked Apple Crisp', 'Warm Home', 'Pumpkin Spice', 'Frosted Cranberry', 'Holiday Home', 'Frasier Fir', 'Balsam and Cedar', "Santa's Cookies", 'Scent of Christmas' );
+	$cc = array( 'CC1', 'CC2', 'CC7', 'CC4', 'CC12', 'CC9', 'CC10', 'CC17', 'CC16', 'CC100', 'CC101', 'CC102', 'CC103', 'CC104', 'CC105', 'CC106', 'CC107' );
+	$sc = array( 'SC18', 'SC19', 'SC24', 'SC21', 'SC29', 'SC26', 'SC27', 'SC34', 'SC33', 'SC270', 'SC271', 'SC272', 'SC273', 'SC274', 'SC275', 'SC276', 'SC277' );
+	$lm = array( 'LM35', 'LM36', 'LM41', 'LM38', 'LM46', 'LM43', 'LM44', 'LM51', 'LM50', 'LM440', 'LM441', 'LM442', 'LM443', 'LM444', 'LM445', 'LM446', 'LM447' );
+	$rs = array( 'RS52', 'RS53', 'RS58', 'RS55', 'RS63', 'RS60', 'RS61', 'RS68', 'RS67', 'RS610', 'RS611', 'RS612', 'RS613', 'RS614', 'RS615', 'RS616', 'RS617' );
+	$pair = function ( $skus ) use ( $scents ) { $o = array(); foreach ( $skus as $i => $s ) { $o[] = array( $s, $scents[ $i ] ); } return $o; };
+	$lists[ GLOW_SX_KIND ] = array(
+		'celebrate-the-moments'    => array( array( 'CM800', 'Happy Birthday' ), array( 'CM801', 'Homecoming Spirit' ), array( 'CM802', 'Sweater Weather' ), array( 'CM803', 'Elf!' ), array( 'CM804', 'Peppermint Bark' ) ),
+		'2-wick-signature-candles' => $pair( $sc ),
+		'classic-candles'          => $pair( $cc ),
+		'large-wax-melts-6-cubes'  => $pair( $lm ),
+		'room-sprays-5oz'          => $pair( $rs ),
+		'essential-oils'           => array( array( 'EO69', 'Cedarwood & Patchouli' ), array( 'EO70', 'Eucalyptus' ), array( 'EO71', 'Frankincense' ), array( 'EO72', 'Lavender' ), array( 'EO73', 'Peppermint' ), array( 'EO74', 'Holiday Cheer' ) ),
+	);
+	return $lists;
+} );
+
+/* ---- 2. Who may see it --------------------------------------------------- */
+/* Groups switched to the classic brochure (client request 4 Dec 2026). The option glow_sx_allowed_fids, if set, replaces this list. */
+const GLOW_SX_DEFAULT_FIDS = '217212,217282,217265,217144,217103,217209';
+function glow_sx_allowed_fids() {
+	$raw = (string) get_option( 'glow_sx_allowed_fids', '' );
+	if ( '' === trim( $raw ) ) { $raw = GLOW_SX_DEFAULT_FIDS; }
+	return array_filter( array_map( 'absint', preg_split( '/[\s,]+/', $raw ) ) );
+}
+
+/** Fundraiser ID for the current visitor: chairperson = own ID, seller = their fundraiser. */
+function glow_sx_visitor_fid() {
+	$uid = get_current_user_id();
+	if ( ! $uid ) {
+		return 0;
+	}
+	$seller_of = (int) get_user_meta( $uid, 'user_registration_seller_fundraiser', true );
+	return $seller_of ? $seller_of : $uid;
+}
+
+function glow_sx_can_view() {
+	if ( current_user_can( 'manage_options' ) ) {
+		return true;
+	}
+	if ( isset( $_GET['glowpreview'] ) && GLOW_SX_PREVIEW_KEY === sanitize_text_field( wp_unslash( $_GET['glowpreview'] ) ) ) {
+		setcookie( 'glow_sx_preview', GLOW_SX_PREVIEW_KEY, time() + 7 * DAY_IN_SECONDS, COOKIEPATH ? COOKIEPATH : '/', COOKIE_DOMAIN, is_ssl(), true );
+		return true;
+	}
+	if ( isset( $_COOKIE['glow_sx_preview'] ) && GLOW_SX_PREVIEW_KEY === $_COOKIE['glow_sx_preview'] ) {
+		return true;
+	}
+	$fid = glow_sx_visitor_fid();
+	return $fid && in_array( $fid, glow_sx_allowed_fids(), true );
+}
+
+/** Is the request one of the two classic brochure pages? */
+function glow_sx_is_page() {
+	return is_page( GLOW_SX_CHAIR_SLUG ) || is_page( GLOW_SX_SELLER_SLUG );
+}
+
+/* Allowed groups: their normal Season to Sparkle links (Fall/Winter page without ?new, and the seller page) open the classic brochure instead. */
+add_action( 'template_redirect', function () {
+	$fid = glow_sx_visitor_fid();
+	if ( ! $fid || ! in_array( $fid, glow_sx_allowed_fids(), true ) ) {
+		return;
+	}
+	$qs = $_GET; unset( $qs['new'] );
+	if ( is_page( 'digital-fall-winter-catalogue' ) && ! isset( $_GET['new'] ) && false === strpos( (string) $_SERVER['REQUEST_URI'], 'new' ) ) {
+		wp_safe_redirect( add_query_arg( $qs, home_url( '/' . GLOW_SX_CHAIR_SLUG . '/' ) ) );
+		exit;
+	}
+	if ( is_page( 'seller-fall-winter' ) ) {
+		wp_safe_redirect( add_query_arg( $qs, home_url( '/' . GLOW_SX_SELLER_SLUG . '/' ) ) );
+		exit;
+	}
+}, 0 );
+
+/* Hide the pages from everyone who is not allowed (also from search engines). */
+add_action( 'template_redirect', function () {
+	if ( ! glow_sx_is_page() ) {
+		return;
+	}
+	if ( ! glow_sx_can_view() ) {
+		wp_safe_redirect( is_user_logged_in() ? home_url( '/fundraiser-dashboard/' ) : wp_login_url( home_url( '/' . GLOW_SX_CHAIR_SLUG . '/' ) ) );
+		exit;
+	}
+}, 0 );
+add_filter( 'wp_robots', function ( $robots ) {
+	if ( glow_sx_is_page() ) {
+		$robots['noindex'] = true;
+		$robots['nofollow'] = true;
+	}
+	return $robots;
+} );
+
+/* ---- 3. Banner on the pages while in test mode --------------------------- */
+/* Let it Snow (LM76, $40) stays on the classic brochure between Essential Oils and Celebrate the Moments (client, 4 Dec 2026). */
+add_action( 'wp_footer', function () {
+	if ( ! glow_sx_is_page() || ! current_user_can( 'manage_options' ) ) { // banner for admins only
+		return;
+	}
+	$live = (bool) glow_sx_allowed_fids();
+	?>
+	<style>.glow-sx-note{position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#181735;color:#fff;font:600 13px/1.4 inherit;padding:10px 16px;text-align:center}.glow-sx-note b{color:#f5a3c0}@media print{.glow-sx-note{display:none}}</style>
+	<div class="glow-sx-note"><b>Season to Sparkle – Classic brochure</b> (last year's item numbers). <?php echo $live ? 'Visible only to the groups GLOW has selected.' : 'TEST MODE: not visible to any group yet.'; ?></div>
+	<?php
+}, 99 );

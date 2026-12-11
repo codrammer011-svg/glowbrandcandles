@@ -1424,7 +1424,8 @@ $is_admin_view = glow_fd_is_admin_view( $fid );
 												'action'        => 'generate_wpo_wcpdf',
 												'document_type' => 'invoice',
 												'order_ids'     => $row['id'],
-												'access_key'    => $config['invoice_key'],
+												/* glow_fd Dec 10 2026: each invoice link now carries its own order key. The PDF Invoices plugin update no longer accepts one shared key, which broke this button. */
+												'access_key'    => ( ( $glow_fd_okey = (string) get_post_meta( (int) $row['id'], '_order_key', true ) ) ? $glow_fd_okey : $config['invoice_key'] ),
 										   ), admin_url( 'admin-ajax.php' ) ) ); ?>">Invoice</a>
 									<?php else : ?>
 										&mdash;

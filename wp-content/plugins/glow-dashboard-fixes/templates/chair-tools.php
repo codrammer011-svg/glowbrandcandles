@@ -180,7 +180,7 @@ function glow_ct_orders( $fid ) {
 		'limit'      => 300,
 		'orderby'    => 'date',
 		'order'      => 'DESC',
-		'status'     => array( 'completed', 'processing', 'on-hold', 'pending' ),
+		'status'     => array( 'completed', 'processing', 'on-hold', 'pending', 'waiting-call', 'processing-call' ), // glow_ct Nov 2026: Ship to Group orders (waiting-call) listed too
 		'meta_key'   => 'fundraiser_field',
 		'meta_value' => (string) $fid,
 	) );
@@ -192,7 +192,9 @@ function glow_ct_orders( $fid ) {
 			$su     = get_userdata( (int) $sid );
 			$seller = $su ? trim( get_user_meta( $su->ID, 'first_name', true ) . ' ' . get_user_meta( $su->ID, 'last_name', true ) ) : '';
 			$seller = $seller ? $seller : ( $su ? $su->display_name : '' );
-		} elseif ( $sid ) {
+		} elseif ( 'custom' === $sid ) {
+			$seller = trim( (string) $o->get_meta( 'wc_seller_field_custom' ) ); // glow_ct Nov 2026: typed seller name
+		} elseif ( $sid && 'No-seller' !== $sid ) {
 			$seller = $sid;
 		}
 		$type     = (string) $o->get_meta( 'wc_order_type' );
@@ -381,19 +383,23 @@ add_action( 'template_redirect', function () {
 
 	/* ---------------- Claims ---------------- */
 	if ( 'claims' === $page ) {
-		$rows = array_filter( $orders, function ( $r ) { return in_array( $r['raw'], array( 'completed', 'processing' ), true ); } );
+		/* glow_ct Nov 2026 (client request): Ship to Group orders (waiting-call / processing-call) can be claimed too,
+		   each shown with the student's name; orders without a seller are not offered (no "No seller" option). */
+		$rows = array_filter( $orders, function ( $r ) { return in_array( $r['raw'], array( 'completed', 'processing', 'waiting-call', 'processing-call' ), true ) && ( 'Brochure' === $r['type'] || '' !== trim( (string) $r['seller'] ) ); } );
 		glow_ct_open( $fid, 'Claims &amp; Replacements', 'Something arrived missing, damaged or wrong? Pick the order and tell us &mdash; we will arrange replacements.' );
+		glow_ct_replacements_card( $fid ); // glow_ct Dec 2026: status + tracking of replacement orders (client request)
 		echo '<div class="glow-ct-card"><h3>Your orders</h3>';
 		if ( ! $rows ) {
 			echo '<div class="glow-ct-empty">No shipped orders yet.</div>';
 		} else {
-			echo '<div class="glow-ct-tw"><table><thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Status</th><th>Total</th><th>Report</th></tr></thead><tbody>';
+			echo '<div class="glow-ct-tw"><table><thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Student</th><th>Type</th><th>Status</th><th>Total</th><th>Report</th></tr></thead><tbody>';
 			foreach ( $rows as $r ) {
 				$btn = $r['claimed']
 					? '<span class="glow-ct-tag is-completed">Report submitted</span> <a class="glow-ct-muted" href="' . esc_url( home_url( '/my-account/view-my-order/' . $r['id'] ) ) . '">view</a>'
 					: '<a class="glow-ct-btn is-dark" href="' . esc_url( home_url( '/my-account/view-my-order/' . $r['id'] ) ) . '">Report missing / damaged</a>';
-				printf( '<tr><td><b>#%d</b></td><td>%s</td><td>%s</td><td><span class="glow-ct-tag is-%s">%s</span></td><td>%s</td><td>%s</td></tr>',
-					$r['id'], esc_html( $r['date'] ), esc_html( $r['customer'] ), esc_attr( $r['raw'] ), esc_html( $r['status'] ), wp_kses_post( wc_price( $r['total'] ) ), $btn );
+				$student = '' !== trim( (string) $r['seller'] ) ? $r['seller'] : ( 'Brochure' === $r['type'] ? 'Per item (brochure order)' : '' );
+				printf( '<tr><td><b>#%d</b></td><td>%s</td><td>%s</td><td><b>%s</b></td><td>%s</td><td><span class="glow-ct-tag is-%s">%s</span></td><td>%s</td><td>%s</td></tr>',
+					$r['id'], esc_html( $r['date'] ), esc_html( $r['customer'] ), esc_html( $student ), esc_html( 'ship-to-school' === $r['type'] ? 'Ship to Group' : $r['type'] ), esc_attr( $r['raw'] ), esc_html( $r['status'] ), wp_kses_post( wc_price( $r['total'] ) ), $btn );
 			}
 			echo '</tbody></table></div>';
 		}
@@ -497,3 +503,74 @@ add_filter( 'woocommerce_product_object_query_args', function ( $args ) {
 	}
 	return $args;
 } );
+
+/* =====================================================================================
+ * [glow_ct Dec 2026] Replacement order status on the Claims / Replacements page.
+ * Client request (Candace, Dec 10 2026): chairpersons need to see the status and tracking
+ * of the replacement orders created from their missing / damaged reports.
+ * Read-only: lists orders that carry the _glow_replacement_fundraiser meta. Nothing else changes.
+ * ===================================================================================== */
+if ( ! function_exists( 'glow_ct_replacements' ) ) {
+function glow_ct_replacements( $fid ) {
+	$rows = array();
+	if ( ! function_exists( 'wc_get_orders' ) || (int) $fid <= 0 ) {
+		return $rows;
+	}
+	$orders = wc_get_orders( array(
+		'limit'      => 200,
+		'orderby'    => 'date',
+		'order'      => 'DESC',
+		'status'     => array_keys( wc_get_order_statuses() ),
+		'meta_key'   => '_glow_replacement_fundraiser',
+		'meta_value' => (string) (int) $fid,
+	) );
+	foreach ( $orders as $o ) {
+		if ( ! is_a( $o, 'WC_Order' ) ) {
+			continue;
+		}
+		$items = array(); $students = array();
+		foreach ( $o->get_items() as $it ) {
+			$items[] = $it->get_name() . ' x ' . (int) $it->get_quantity();
+			$s = trim( (string) $it->get_meta( 'Seller' ) );
+			if ( '' !== $s ) { $students[ $s ] = $s; }
+		}
+		$tracking = '';
+		foreach ( wc_get_order_notes( array( 'order_id' => $o->get_id(), 'limit' => 20 ) ) as $note ) {
+			if ( preg_match( '/tracking number[^0-9A-Z]*([0-9A-Z]{8,})/i', $note->content, $m ) ) {
+				$tracking = $m[1];
+				break;
+			}
+		}
+		$rows[] = array(
+			'id'       => $o->get_id(),
+			'for'      => (int) $o->get_meta( '_glow_replacement_for' ),
+			'date'     => $o->get_date_created() ? $o->get_date_created()->date_i18n( 'M j, Y' ) : '',
+			'status'   => wc_get_order_status_name( $o->get_status() ),
+			'raw'      => $o->get_status(),
+			'items'    => implode( ', ', $items ),
+			'students' => implode( ', ', $students ),
+			'tracking' => $tracking,
+		);
+	}
+	return $rows;
+}
+
+function glow_ct_replacements_card( $fid ) {
+	$rows = glow_ct_replacements( $fid );
+	echo '<div class="glow-ct-card" id="glow-ct-replacements"><h3>Replacement orders</h3>';
+	if ( ! $rows ) {
+		echo '<p class="glow-ct-muted" style="margin:0">No replacement orders yet. When you report missing or damaged items, the replacement order and its status will show here.</p></div>';
+		return;
+	}
+	echo '<div class="glow-ct-tw"><table><thead><tr><th>Replacement</th><th>For order</th><th>Date</th><th>Student</th><th>Items</th><th>Status</th><th>Tracking</th></tr></thead><tbody>';
+	foreach ( $rows as $r ) {
+		$track = '' !== $r['tracking']
+			? '<a target="_blank" rel="noopener" href="' . esc_url( 'https://www.ups.com/track?loc=en_US&tracknum=' . rawurlencode( $r['tracking'] ) ) . '">' . esc_html( $r['tracking'] ) . '</a>'
+			: '<span class="glow-ct-muted">Not shipped yet</span>';
+		printf( '<tr><td><b>#%d</b></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td><span class="glow-ct-tag is-%s">%s</span></td><td>%s</td></tr>',
+			$r['id'], $r['for'] ? '#' . (int) $r['for'] : '&mdash;', esc_html( $r['date'] ), esc_html( $r['students'] ), esc_html( $r['items'] ), esc_attr( $r['raw'] ), esc_html( $r['status'] ), $track );
+	}
+	echo '</tbody></table></div></div>';
+}
+}
+/* ===== end [glow_ct Dec 2026] replacement order status ===== */
