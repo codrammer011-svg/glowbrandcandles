@@ -375,7 +375,16 @@ function glow_cp_claim_seller( $order, $item ) {
 		$sid  = $order->get_meta( 'wc_seller_field' );
 		$name = 'custom' === $sid ? trim( (string) $order->get_meta( 'wc_seller_field_custom' ) ) : ( is_numeric( $sid ) ? glow_cp_user_name( $sid ) : '' );
 	}
-	return '' !== $name ? $name : 'No seller selected';
+	/* glow_cp Dec 2026 (client request): a placeholder typed in place of a student ("Catalog", "Brochure", "No seller"...)
+	   counts as no seller, so the director must pick the real student on the claim form. */
+	return ( '' !== $name && ! glow_cp_is_placeholder_seller( $name ) ) ? $name : 'No seller selected';
+}
+
+/** glow_cp Dec 2026: true for names that are not a real student (placeholders typed on brochure orders). */
+function glow_cp_is_placeholder_seller( $name ) {
+	$n = strtolower( trim( preg_replace( '/\(not registered\)/i', '', (string) $name ) ) );
+	$n = trim( preg_replace( '/[^a-z]+/', ' ', $n ) );
+	return in_array( $n, array( '', 'catalog', 'catalogue', 'catlog', 'brochure', 'brochure order', 'catalog order', 'no seller', 'noseller', 'no seller selected', 'none', 'n a', 'na', 'unknown', 'custom', 'seller', 'glow' ), true );
 }
 
 /**
@@ -418,6 +427,7 @@ function glow_cp_seller_options( $fid ) {
 		}
 	}
 	$names = array_unique( array_filter( array_map( 'trim', $names ) ) );
+	$names = array_filter( $names, function ( $n ) { return ! glow_cp_is_placeholder_seller( $n ); } ); // glow_cp Dec 2026: no placeholder names in the dropdown
 	natcasesort( $names );
 	return array_values( $names );
 }
