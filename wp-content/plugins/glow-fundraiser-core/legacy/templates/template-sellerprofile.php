@@ -1245,7 +1245,7 @@ get_header();
 					<h3 class="sc-dfVpRl kZLEoE">Fundraiser Code: <?php echo "#".$fid; ?></h3>
 				 </div>
 				 <div class="progress progressBar">
-				 <?php  $goal_amount_clean = preg_replace('/[^0-9.]/', '', $goal_amount);  $width=round($rebate_so_far3 / ($goal_amount_clean / 100),2); ?>
+				 <?php  $goal_amount_clean = (float) preg_replace('/[^0-9.]/', '', $goal_amount) /* glow_sp_safe Dec 2026: blank or invalid goal no longer crashes the page */;  $width = ( $goal_amount_clean > 0 ) ? round( (float) $rebate_so_far3 / ( $goal_amount_clean / 100 ), 2 ) : 0; /* glow_sp_safe Dec 2026 */ ?>
 					<div class="progress-bar" role="progressbar" aria-valuenow="70" aria-valuemin="0" aria-valuemax="100" style="width: <?php echo $width."%"; ?>;"></div>
 				</div>
 				<!-- <div class="sc-gzOgki hFzTRD">
@@ -3215,7 +3215,7 @@ div#brave_element--WWW .sc-hwwEjo.eoCznv
                                        <div class="brave_element__inner">
 									   <h3 class="sc-dfVpRl kZLEoE">Support Now</h3>
 									    <div class="progress progressBar">
-										<?php  $goal_amount_clean = preg_replace('/[^0-9.]/', '', $goal_amount);  $width=round($rebate_so_far3 / ($goal_amount_clean / 100),2); ?>
+										<?php  $goal_amount_clean = (float) preg_replace('/[^0-9.]/', '', $goal_amount) /* glow_sp_safe Dec 2026: blank or invalid goal no longer crashes the page */;  $width = ( $goal_amount_clean > 0 ) ? round( (float) $rebate_so_far3 / ( $goal_amount_clean / 100 ), 2 ) : 0; /* glow_sp_safe Dec 2026 */ ?>
 											<div class="progress-bar" role="progressbar" aria-valuenow="70" aria-valuemin="0" aria-valuemax="100" style="width: <?php echo $width."%"; ?>;"></div>
 										</div>
                                          <div class="sc-dqBHgY ccbzhW">
@@ -3223,7 +3223,7 @@ div#brave_element--WWW .sc-hwwEjo.eoCznv
 											   <div width="55" class="sc-kTUwUJ jZDald">$<?php echo $rebate_so_far3=number_format($rebate_so_far3, 2, '.', '')." "; ?></div>
 											   <?php 
 											   $goal_amount=get_user_meta( $u_id , 'user_registration_seller_goal' , true ); 
-											    $goal_amount_clean = preg_replace('/[^0-9.]/', '', $goal_amount);
+											    $goal_amount_clean = (float) preg_replace('/[^0-9.]/', '', $goal_amount) /* glow_sp_safe Dec 2026: blank or invalid goal no longer crashes the page */;
 											   $formatted_goal_amount = number_format($goal_amount_clean, 2, '.', ''); 
 											   ?>
 											   <div class="sc-kTUwUJ eYHKCV xczvxc2"> / <?php if(!empty($formatted_goal_amount)) { echo "$".$formatted_goal_amount; } else { echo "0.00"; }?></div>

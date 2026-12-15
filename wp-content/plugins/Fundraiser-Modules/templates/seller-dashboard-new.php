@@ -312,7 +312,23 @@ function glow_sd_stats( $sid, $force = false ) {
 			$ts      = $created ? $created->getTimestamp() : 0;
 
 			// original rule: exclude orders placed after the fundraiser closed out
+			/* glow_sd Dec 2026 (client request): orders placed after close-out are listed in the order table
+			   with an "After close-out" label, but stay out of every total. */
 			if ( $was_closed && $closeout && $ts && $ts > strtotime( $closeout ) ) {
+				if ( count( $s['table'] ) < $config['orders_in_table'] ) {
+					$s['table'][] = array(
+						'id'       => $order_id,
+						'customer' => trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() ),
+						'fund'     => $fund_of,
+						'date'     => $ts ? date_i18n( 'Y-m-d', $ts ) : '',
+						'status'   => ( 'waiting-call' === $status ) ? 'Ship To Group' : wc_get_order_status_name( $status ),
+						'raw'      => $status,
+						'tracking' => glow_sd_tracking_number( $order_id ),
+						'total'    => max( 0, (float) $order->get_subtotal() - (float) $order->get_total_discount() ),
+						'source'   => $source,
+						'late'     => true,
+					);
+				}
 				continue;
 			}
 
@@ -1260,7 +1276,7 @@ $is_admin_view = glow_sd_is_admin_view( $sid );
 								<td>#<?php echo esc_html( $row['fund'] ); ?></td>
 								<td><?php echo esc_html( $row['date'] ); ?></td>
 								<td>$<?php echo esc_html( number_format( $row['total'], 2 ) ); ?></td>
-								<td><span class="glow-sd-tag is-<?php echo esc_attr( $row['raw'] ); ?>"><?php echo esc_html( $row['status'] ); ?></span></td>
+								<td><span class="glow-sd-tag is-<?php echo esc_attr( $row['raw'] ); ?>"><?php echo esc_html( $row['status'] ); ?></span><?php if ( ! empty( $row['late'] ) ) : /* glow_sd Dec 2026 */ ?> <span class="glow-sd-tag" style="background:#fff3e0;color:#b45309;white-space:nowrap">After close-out</span><?php endif; ?></td>
 								<td>
 									<?php if ( $row['tracking'] ) : ?>
 										<a target="_blank" rel="noopener" href="https://www.ups.com/track?loc=en_US&tracknum=<?php echo esc_attr( $row['tracking'] ); ?>&requester=WT/trackdetails"><?php echo esc_html( $row['tracking'] ); ?></a>

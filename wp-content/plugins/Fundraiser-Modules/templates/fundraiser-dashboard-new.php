@@ -236,7 +236,38 @@ function glow_fd_stats( $fid, $force = false ) {
 		$ts      = $created ? $created->getTimestamp() : 0;
 
 		// original rule: orders placed after the close-out date are excluded
+		/* glow_fd Dec 2026 (client request): orders placed after close-out are listed in the order table
+		   with an "After close-out" label (tracking, claims, invoice) but stay out of every total. */
 		if ( $was_closed && $closeout && $ts && $ts > strtotime( $closeout ) ) {
+			if ( count( $s['table'] ) < $config['orders_in_table'] ) {
+				$glow_late_name = '';
+				if ( 'custom' === $seller_id ) {
+					$glow_late_name = trim( (string) $order->get_meta( 'wc_seller_field_custom' ) );
+				} elseif ( is_numeric( $seller_id ) && $seller_id ) {
+					$glow_late_name = trim( get_user_meta( $seller_id, 'first_name', true ) . ' ' . get_user_meta( $seller_id, 'last_name', true ) );
+					if ( ! $glow_late_name ) {
+						$glow_late_u    = get_userdata( $seller_id );
+						$glow_late_name = $glow_late_u ? $glow_late_u->display_name : '#' . $seller_id;
+					}
+				}
+				$glow_late_qty = 0;
+				foreach ( $order->get_items() as $glow_late_item ) {
+					$glow_late_qty += (int) $glow_late_item->get_quantity();
+				}
+				$s['table'][] = array(
+					'id'       => $order_id,
+					'seller'   => $glow_late_name,
+					'customer' => trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() ),
+					'date'     => $ts ? date_i18n( 'Y-m-d', $ts ) : '',
+					'status'   => ( 'waiting-call' === $status ) ? 'Ship To Group' : wc_get_order_status_name( $status ),
+					'raw'      => $status,
+					'tracking' => glow_fd_tracking_number( $order_id ),
+					'claimed'  => (bool) $order->get_meta( 'claim_requested' ),
+					'total'    => max( 0, (float) $order->get_subtotal() - (float) $order->get_total_discount() ),
+					'qty'      => $glow_late_qty,
+					'late'     => true,
+				);
+			}
 			continue;
 		}
 
@@ -1398,7 +1429,7 @@ $is_admin_view = glow_fd_is_admin_view( $fid );
 								<td><?php echo esc_html( $row['seller'] ); ?></td>
 								<td><?php echo esc_html( $row['customer'] ); ?></td>
 								<td><?php echo esc_html( $row['date'] ); ?></td>
-								<td><span class="glow-fd-tag is-<?php echo esc_attr( $row['raw'] ); ?>"><?php echo esc_html( $row['status'] ); ?></span></td>
+								<td><span class="glow-fd-tag is-<?php echo esc_attr( $row['raw'] ); ?>"><?php echo esc_html( $row['status'] ); ?></span><?php if ( ! empty( $row['late'] ) ) : /* glow_fd Dec 2026 */ ?> <span class="glow-fd-tag" style="background:#fff3e0;color:#b45309;white-space:nowrap">After close-out</span><?php endif; ?></td>
 								<td>
 									<?php if ( $row['tracking'] ) : ?>
 										<a target="_blank" rel="noopener" href="https://www.ups.com/track?loc=en_US&tracknum=<?php echo esc_attr( $row['tracking'] ); ?>&requester=WT/trackdetails"><?php echo esc_html( $row['tracking'] ); ?></a>
@@ -1407,7 +1438,7 @@ $is_admin_view = glow_fd_is_admin_view( $fid );
 									<?php endif; ?>
 								</td>
 								<td>
-									<?php if ( 'completed' === $row['raw'] ) : ?>
+									<?php if ( in_array( $row['raw'], array( 'completed', 'waiting-call', 'processing-call' ), true ) ) : /* glow_fd Dec 2026 (client request): Ship to Group orders can be claimed from this table too */ ?>
 										<?php if ( $row['claimed'] ) : ?>
 											<span class="glow-fd-green">Report submitted</span>
 										<?php else : ?>
