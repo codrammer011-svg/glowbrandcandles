@@ -15,6 +15,8 @@
 !/wp-content/plugins/glow-fundraiser-core/
 !/wp-content/plugins/Fundraiser-Modules/
 !/wp-content/plugins/glow-dashboard-fixes/
+!/wp-content/plugins/glow-flash-api/
+!/wp-content/plugins/glow-twilio-sms/
 !/wp-content/plugins/glow-seller-email-resend/
 !/wp-content/plugins/quick-orders-for-woocommerces/
 !/wp-content/plugins/shiptoschool-shipping/
