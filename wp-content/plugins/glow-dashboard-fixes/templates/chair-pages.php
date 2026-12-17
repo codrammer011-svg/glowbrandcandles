@@ -542,6 +542,18 @@ add_filter( 'woocommerce_email_subject_new_order', function ( $subject, $order )
 	return glow_cp_is_replacement( $order ) ? sprintf( 'Glow Scented Candles - Replacement Order (# %d) for order #%d', $order->get_id(), (int) $order->get_meta( '_glow_replacement_for' ) ) : $subject;
 }, 20, 2 );
 
+// Copy the group's rep on the New order email. A replacement has no fundraiser_field and is never
+// paid, so custom_new_order_email (which emails the rep for normal orders) never runs for it.
+add_filter( 'woocommerce_email_headers', function ( $headers, $email_id, $order ) {
+	if ( 'new_order' !== $email_id || ! glow_cp_is_replacement( $order ) || ! function_exists( 'glow_fundraiser_rep_cc_headers' ) ) {
+		return $headers;
+	}
+	foreach ( glow_fundraiser_rep_cc_headers( (int) $order->get_meta( '_glow_replacement_fundraiser' ) ) as $line ) {
+		$headers .= $line . "\r\n";
+	}
+	return $headers;
+}, 20, 3 );
+
 add_action( 'template_redirect', function () {
 	$uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) $_SERVER['REQUEST_URI'] : '';
 	if ( ! preg_match( '#/my-account/view-my-order/(\d+)/?#', $uri, $m ) ) {
@@ -606,8 +618,8 @@ add_action( 'template_redirect', function () {
 			$notes = isset( $_POST['claim_notes'] ) ? sanitize_textarea_field( wp_unslash( $_POST['claim_notes'] ) ) : '';
 			if ( $no_seller ) {
 				$error = 'Please choose the seller each item was ordered for: ' . implode( ', ', array_unique( $no_seller ) ) . '.';
-			} elseif ( ! $lines && '' === trim( $notes ) ) {
-				$error = 'Please enter a quantity for at least one item, or describe the problem.';
+			} elseif ( ! $lines ) { // glow_cp Dec 2026 (client request): a product must be selected, a note alone is not enough
+				$error = 'Please select at least one product and enter the quantity that was missing or damaged.';
 			} else {
 				$me      = wp_get_current_user();
 				$by      = ( glow_cp_user_name( $uid ) ?: $me->display_name ) . ' (' . $me->user_email . ', #' . $uid . ')';
