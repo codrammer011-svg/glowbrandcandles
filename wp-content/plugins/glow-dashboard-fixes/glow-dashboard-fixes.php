@@ -447,3 +447,32 @@ add_action( 'wp_footer', function () {
 	</script>
 	<?php
 }, 99 );
+
+/* =====================================================================================
+ * [glow_cg Dec 16 2026] Checkout guard against card-testing bots.
+ * Client approved (Candace, Dec 16 2026). The bots post orders straight to WooCommerce's
+ * Store API checkout (/wc/store/v1/checkout) and never open the checkout page. This site's
+ * checkout page is the classic form, which does not use that address, so card payments
+ * sent there are refused. Express wallets (Apple Pay / Google Pay) are left alone.
+ * To switch off: add_filter( 'glow_cg_block_store_api_checkout', '__return_false' );
+ * ===================================================================================== */
+add_filter( 'rest_pre_dispatch', function ( $result, $server, $request ) {
+	if ( null !== $result || 'POST' !== $request->get_method() ) {
+		return $result;
+	}
+	if ( ! preg_match( '#^/wc/store(/v\d+)?/checkout/?$#', (string) $request->get_route() ) ) {
+		return $result;
+	}
+	if ( ! apply_filters( 'glow_cg_block_store_api_checkout', true ) || current_user_can( 'manage_options' ) ) {
+		return $result;
+	}
+	$method = strtolower( (string) $request->get_param( 'payment_method' ) );
+	if ( '' !== $method && ( false !== strpos( $method, 'apple_pay' ) || false !== strpos( $method, 'google_pay' ) || false !== strpos( $method, 'express' ) ) ) {
+		return $result;
+	}
+	$n = (int) get_option( 'glow_cg_blocked_count', 0 );
+	update_option( 'glow_cg_blocked_count', $n + 1, false );
+	update_option( 'glow_cg_blocked_last', current_time( 'mysql' ), false );
+	return new WP_Error( 'glow_checkout_unavailable', 'Checkout is not available here. Please use the checkout page.', array( 'status' => 403 ) );
+}, 10, 3 );
+/* ===== end [glow_cg Dec 16 2026] ===== */

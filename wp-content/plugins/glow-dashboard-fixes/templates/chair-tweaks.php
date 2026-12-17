@@ -478,7 +478,7 @@ function glow_rr_data( $fid ) {
 			/* online ship-to-group: the report counts only "Waiting call" orders flagged ship_with_catalog */
 			if ( 'waiting-call' !== $status || 1 !== (int) $o->get_meta( 'ship_with_catalog' ) ) { continue; }
 			$group_rows[] = array( 'net' => $net, 'qty' => $qty );
-		} elseif ( ! $is_fr && in_array( $status, array( 'completed', 'processing', 'on-hold' ), true ) ) {
+		} elseif ( ( ! $is_fr || (float) $o->get_subtotal() > 0 ) && in_array( $status, array( 'completed', 'processing', 'on-hold' ), true ) ) { /* glow_rr Dec 17 2026 (client request): a paid online order placed from the chairperson's own account counts too; only the $0 sign-up (Fundraiser product) orders stay out */
 			/* online ship-to-home */
 			$d['online_sales']  += $net;
 			$d['online_profit'] += $net * 40 / 100;
@@ -699,7 +699,7 @@ function glow_spr_data( $fid ) {
 			$k = $key_for( $o->get_meta( 'wc_seller_field' ), $o->get_meta( 'wc_seller_field_custom' ) );
 			$q = 0; foreach ( $o->get_items() as $it ) { $q += (int) $it->get_quantity(); }
 			$rows[ $k ]['group'] += $net; $rows[ $k ]['group_q'] += $q; $rows[ $k ]['orders']++;
-		} elseif ( ! $is_fr && in_array( $status, array( 'completed', 'processing', 'on-hold' ), true ) ) {
+		} elseif ( ( ! $is_fr || (float) $o->get_subtotal() > 0 ) && in_array( $status, array( 'completed', 'processing', 'on-hold' ), true ) ) { /* glow_rr Dec 17 2026 (client request): a paid online order placed from the chairperson's own account counts too; only the $0 sign-up (Fundraiser product) orders stay out */
 			/* ship-to-home */
 			$k = $key_for( $o->get_meta( 'wc_seller_field' ), $o->get_meta( 'wc_seller_field_custom' ) );
 			$q = 0; foreach ( $o->get_items() as $it ) { $q += (int) $it->get_quantity(); }
