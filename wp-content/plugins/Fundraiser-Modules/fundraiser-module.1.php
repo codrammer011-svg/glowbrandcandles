@@ -760,12 +760,6 @@ function gsc_cookie_for_fundraiser() {
             );
             $frUsers = get_users( $args );
 
-     $args2 = array(
-                'role'    => 'seller',
-                'orderby' => 'user_nicename',
-                'order'   => 'ASC'
-            );
-            $sellerUsers = get_users( $args2 );
 			session_start();
 			$fID=$_SESSION["fridID"];
 			$str=$_SESSION["seller_name"];
@@ -799,6 +793,7 @@ function gsc_cookie_for_fundraiser() {
 									}
 								 }
 		  }
+		  $open = $check_result; // the session seller is one of this fundraiser's active sellers
     ?>
 	  <?php   $current_user2 = wp_get_current_user(); ?>
     <div id="fundraiser-list" frid="<?php if($glow_fund==1) { echo $_SESSION["fridID"]; } else { } ?>">
@@ -819,22 +814,10 @@ function gsc_cookie_for_fundraiser() {
 	</div>
 
 
-    <div class="new_version" id="seller-list"><?php
-            foreach ( $sellerUsers as $sellerUser ) { 
-			
-			$glow_seller_fundrID = get_user_meta( $sellerUser->ID, 'user_registration_seller_fundraiser', true );
-			$glow_fundr_status = get_user_meta( $glow_seller_fundrID, 'user_action_status' , true );
-			if(empty($glow_fundr_status) || $glow_fundr_status!=2)
-			{
-			$sellerUser_fname = get_user_meta( $sellerUser->ID, 'first_name', true );
-			$sellerUser_lname = get_user_meta( $sellerUser->ID, 'last_name', true );
-			?>
-                <option frdata="<?php echo get_user_meta( $sellerUser->ID, 'user_registration_seller_fundraiser', true ); ?>" style="display:none" value="<?php echo $sellerUser->ID; ?>" <?php $s_f=$sellerUser_fname; $s_l= $sellerUser_lname; if(strtolower($str_n[0]) == strtolower($s_f) && strtolower($str_n[1])== strtolower($s_l) && $check_result==1) { $open=1;?> id="selectSeller" <?php } ?>><?php echo $sellerUser_fname . ' ' . $sellerUser_lname; ?></option>
-        <?php
-            } 
-			}
-			?><option  frdata="custom" value="custom" class="add-seller" <?php if($open !=1 && !empty($str)){ ?> id="selectCustom" <?php } ?> >Add Seller</option>
-	</div>
+    <?php /* Dec 2026: this used to print every seller's full name (students) into every page. Nothing
+           reads it any more (the seller dropdowns load through the seller_drop_down_list AJAX call),
+           so it stays empty. */ ?>
+    <div class="new_version" id="seller-list"></div>
 
 	<script class="gsc_fr" type="text/javascript">
         var fundraiserNames = jQuery("#fundraiser-list").html();
