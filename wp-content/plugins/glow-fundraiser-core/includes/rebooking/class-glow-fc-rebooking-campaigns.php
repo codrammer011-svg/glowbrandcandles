@@ -232,7 +232,8 @@ final class Glow_FC_Rebooking_Campaigns {
             $new_meta = array(
                 'user_registration_start_date' => $start,
                 'user_registration_end_date' => $end,
-                'user_status' => '1', 'user_action_status' => '1',
+                // user_status is the payout status (1 = Paid), so a new campaign must not set it.
+                'user_action_status' => '1',
                 'user_registration_radio_1534260773' => 'Yes',
                 'user_email' => $source->user_email,
                 '_grb_previous_campaign' => (int) $source_id,
