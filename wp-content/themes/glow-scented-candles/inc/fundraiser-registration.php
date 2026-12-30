@@ -255,10 +255,8 @@ function glow_handle_fundraiser_form_submission($valid_form_data, $form_id, $use
         update_user_meta($user_id, 'phone_number', sanitize_text_field($chair_phone));
     }
 
-    // 7. Ensure status is active for fundraiser dashboards and operations
-    if (!get_user_meta($user_id, 'user_status', true)) {
-        update_user_meta($user_id, 'user_status', '1');
-    }
+    // 7. Ensure the fundraiser is active. Do not set user_status here: for
+    // fundraisers it is the profit payout status (1 = Paid), not active/inactive.
     if (!get_user_meta($user_id, 'user_action_status', true)) {
         update_user_meta($user_id, 'user_action_status', '1');
     }
@@ -446,7 +444,11 @@ function glow_email_user_fundraiser_welcome($valid_form_data, $form_id, $user_id
     $payable_to     = $m('user_registration_input_box_1693293590');
 
     // Domain-safe URLs (works on any environment, not just glowscentedcandles.com).
-    $my_account_url = home_url('/my-account/');
+    // Signs the fundraiser in, like the button in the registration popup.
+    $dashboard_url  = home_url('/my-account/');
+    if (function_exists('glow_email_login_url')) {
+        $dashboard_url = glow_email_login_url($user_id, home_url('/fundraiser-dashboard/'), $dashboard_url);
+    }
     $profile_url    = home_url('/profile/' . $user_id);
     $seller_url     = home_url('/seller-register/?frid=' . $user_id);
     $reset_url      = wp_lostpassword_url();
@@ -539,7 +541,7 @@ function glow_email_user_fundraiser_welcome($valid_form_data, $form_id, $user_id
         <hr style="border:0;border-top:1px double #edeae9;width:100%;margin:20px auto;">
         <h2 style="color:#1f1f1f;font-size:18px;margin-top:25px;">💻 Your Director Login</h2>
         <p>Manage everything for your fundraiser online:</p>
-        <p><a href="<?php echo esc_url($my_account_url); ?>" target="_blank" style="color:#4184f3;text-decoration:none;">🔗 Access Your Director Dashboard</a></p>
+        <p><a href="<?php echo esc_url($dashboard_url); ?>" target="_blank" style="color:#4184f3;text-decoration:none;">🔗 Access Your Director Dashboard</a></p>
         <p style="margin-top:15px;"><b>Login Details:</b><br>
         📧 Email: <?php echo $e($user_email); ?><br>
         🔑 Password: use the password you created during registration (<a href="<?php echo esc_url($reset_url); ?>" style="color:#4184f3;">reset it here</a> if needed)<br>
