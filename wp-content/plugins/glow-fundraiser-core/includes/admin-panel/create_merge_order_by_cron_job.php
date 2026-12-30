@@ -11,6 +11,11 @@ Cron Job: Create Merge Order */
 			if ($table_query->have_posts()) : while ($table_query->have_posts()) : $table_query->the_post();
 					$postid = $table_query->post->ID; 
 					$ID = get_post_meta( $postid, 'close out_fundraiser_id', true );
+					// A manual close out creates its combined order in a second request right after
+					// this post is saved. Wait, so the two never create one each.
+					if ( time() - (int) get_post_time( 'U', true, $postid ) < 15 * MINUTE_IN_SECONDS ) {
+						continue;
+					}
 					$order_quantity_test=0;
 					$args = array(
 									'status' => array('wc-waiting-call'),
@@ -55,6 +60,9 @@ Cron Job: Create Merge Order */
 						if(empty($mID) && empty($mQanty) && ($first_catlog_order_for_cron_job=="Yes") && !empty($totalOrdersQ))
 						{
 						
+						$order_quantity_test=0;
+						$cal_total_seller=0;
+						$seller_name_line='';
 						$merge_productlist=array();
 						$prID=0;
 						$ship_orders_ID=array();
@@ -140,6 +148,12 @@ Cron Job: Create Merge Order */
 									}
 							}
 							
+
+							// Nothing to ship: never create an empty combined order.
+							if(empty($merge_productlist))
+							{
+								continue;
+							}
 
 							// Create New Merge Order 
 							
@@ -294,7 +308,7 @@ Cron Job: Create Merge Order */
 				}
 			}
 	}
-	add_action( 'fundraiser_email_scheduled_cron', 'wpfunc_merge_order_processing_call' );
+	add_action( 'glow_fundraiser_auto_close', 'wpfunc_merge_order_processing_call' );
 
 /*
 Scheduled Cron Job: Automatically closes the fundraiser at 30 days and generates a merge order.
@@ -407,6 +421,9 @@ function get_fundraiser_30days_completed_campaign($id,$email,$ed){
 						if(empty($mID) && empty($mQanty) && empty($first_catlog_order_for_cron_job) && !empty($totalOrdersQ))
 						{
 						
+						$order_quantity_test=0;
+						$cal_total_seller=0;
+						$seller_name_line='';
 						$merge_productlist=array();
 						$prID=0;
 						$ship_orders_ID=array();
@@ -492,6 +509,12 @@ function get_fundraiser_30days_completed_campaign($id,$email,$ed){
 									}
 							}
 							
+
+							// Nothing to ship: never create an empty combined order.
+							if(empty($merge_productlist))
+							{
+								return;
+							}
 
 							// Create New Merge Order 
 							
@@ -660,14 +683,38 @@ function get_fundraiser_30days_completed_campaign($id,$email,$ed){
 				
 	    }	
 	}
-	add_action( 'fundraiser_email_scheduled_cron', 'wpfunc_30days_merge_order_processing_call' );
+	add_action( 'glow_fundraiser_auto_close', 'wpfunc_30days_merge_order_processing_call' );
+
+	/*
+	Both jobs above ran on "fundraiser_email_scheduled_cron", which nothing on this site schedules,
+	so nothing closed automatically. The schedule now lives in code, on its own hook, so it cannot
+	be lost in a move and does not switch on the reminder emails that share the old hook.
+	*/
+	add_action( 'init', function () {
+		if ( ! wp_next_scheduled( 'glow_fundraiser_auto_close' ) ) {
+			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', 'glow_fundraiser_auto_close' );
+		}
+	} );
+
+	// Only one run at a time, or two runs could each create a combined order.
+	add_action( 'glow_fundraiser_auto_close', function () {
+		global $wpdb;
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $wpdb->prefix . 'glow_auto_close' ) ) ) {
+			remove_action( 'glow_fundraiser_auto_close', 'wpfunc_merge_order_processing_call' );
+			remove_action( 'glow_fundraiser_auto_close', 'wpfunc_30days_merge_order_processing_call' );
+		}
+	}, 1 );
+	add_action( 'glow_fundraiser_auto_close', function () {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $wpdb->prefix . 'glow_auto_close' ) );
+	}, 100 );
 	
 	function close_out_fundraiser_cron_job_func($id,$referralUID )
 	{
 		$ID = $id;
 		$RID = $referralUID;
 		$co_cj=get_user_meta($ID, '30_days_completed_cron_job', true);
-		$co_email=get_user_meta($IDT, 'closeout_email_30dayscompleted_bycron_job', true);
+		$co_email=get_user_meta($ID, 'closeout_email_30dayscompleted_bycron_job', true);
 		
 		if(!empty($co_cj) && $co_cj==1){
 			
@@ -802,7 +849,7 @@ function get_fundraiser_30days_completed_campaign($id,$email,$ed){
 			} else{
 				echo "Error!!";
 			}
-			die();
+			return;
 		}
 	}	
 }
@@ -873,7 +920,7 @@ function wp_close_out_send_email_cronjob_func( $email)
 		$headers = array('Content-Type: text/html; charset=UTF-8','From: ' . GLOW_FROM_EMAIL);
 		$mailSuc= wp_mail( $to, $subject, $m_body, $headers );
 	 	
-		die();
+		return;
 		
 	}	
 ?>
