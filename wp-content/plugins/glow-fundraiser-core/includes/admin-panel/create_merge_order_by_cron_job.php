@@ -702,6 +702,7 @@ function get_fundraiser_30days_completed_campaign($id,$email,$ed){
 		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $wpdb->prefix . 'glow_auto_close' ) ) ) {
 			remove_action( 'glow_fundraiser_auto_close', 'wpfunc_merge_order_processing_call' );
 			remove_action( 'glow_fundraiser_auto_close', 'wpfunc_30days_merge_order_processing_call' );
+			remove_action( 'glow_fundraiser_auto_close', 'glow_online_only_auto_close' );
 		}
 	}, 1 );
 	add_action( 'glow_fundraiser_auto_close', function () {

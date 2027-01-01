@@ -79,6 +79,7 @@ require_once GLOW_FC_DIR . 'includes/compat/royal-shims.php';
  */
 require_once GLOW_FC_DIR . 'includes/checkout/catalog-context.php';
 require_once GLOW_FC_DIR . 'includes/checkout/require-seller.php';
+require_once GLOW_FC_DIR . 'includes/checkout/brochure-closes-store.php';
 require_once GLOW_FC_DIR . 'includes/shipping/catalog-free-shipping.php';
 require_once GLOW_FC_DIR . 'includes/shipping/ship-to-group-checkout.php';
 require_once GLOW_FC_DIR . 'includes/shipping/ship-to-group-stock.php';
@@ -135,6 +136,7 @@ add_action( 'after_setup_theme', function () {
 		'includes/admin-panel/fundraiser-outstanding.php',
 		'includes/admin-panel/ajax_send_check_received_email.php',
 		'includes/admin-panel/create_merge_order_by_cron_job.php',
+		'includes/admin-panel/online-only-auto-close.php',
 		'includes/representative-admin-panel/representative-operation.php',
 		'includes/admin-panel/admin-menus.php',
 		'includes/admin-panel/seller-register-ajax.php',

@@ -168,6 +168,9 @@ function glow_fc_validate_fundraiser_id() {
 		if ( (string) $status === '2' ) {
 			wp_send_json_error( array( 'message' => 'This fundraiser is currently inactive.' ) );
 		}
+		if ( glow_fc_store_closed_by_brochure( $user->ID ) ) {
+			wp_send_json_error( array( 'message' => GLOW_FC_STORE_CLOSED_MESSAGE ) );
+		}
 
 		$org = get_user_meta( $user->ID, 'user_registration_name_of_school_business', true );
 		if ( empty( $org ) ) {
@@ -401,8 +404,9 @@ function glow_fc_remember_seller_from_profile() {
  * is cleared so it is not prefilled against the wrong group.
  */
 function glow_fc_remember_fundraiser_from_profile( $fundraiser ) {
-	if ( '2' === (string) get_user_meta( $fundraiser->ID, 'user_action_status', true ) ) {
-		return; // inactive
+	if ( '2' === (string) get_user_meta( $fundraiser->ID, 'user_action_status', true )
+		|| glow_fc_store_closed_by_brochure( $fundraiser->ID ) ) {
+		return; // inactive, or store closed by the brochure order
 	}
 
 	$fid = (string) $fundraiser->ID;
