@@ -475,7 +475,7 @@ function discount_when_quantity_greater_than_10()
 			$total_qtyt=$total_qtyt_cart+$order_quantity_test;
 			
 			
-			if( $total_qtyt <= (GLOW_BROCHURE_PROFIT_MIN_ITEMS - 1)  ) {
+			if( $total_qtyt <= (GLOW_BROCHURE_PROFIT_MIN_ITEMS - 1) && ! glow_brochure_earned_50_before( $IDT ) ) {
 				$amount=$woocommerce->cart->subtotal;
 				 $to_widthdraw = floatval ($amount) * floatval (40) / 100;
 				/*$coupon_code = 'fundraiser40';*/
@@ -485,7 +485,7 @@ function discount_when_quantity_greater_than_10()
 				}*/
 				/*echo '<div class="woocommerce_message"><strong>Fundraiser discount 40% Discount has been Applied!</strong></div>';*/
 		   }
-		   else if($total_qtyt > (GLOW_BROCHURE_PROFIT_MIN_ITEMS - 1)  )
+		   else if( $total_qtyt > (GLOW_BROCHURE_PROFIT_MIN_ITEMS - 1) || glow_brochure_earned_50_before( $IDT ) )
 		   {
 			    $_SESSION['glow_catalog_session']='Yes';
 			   $amount=$woocommerce->cart->subtotal;
@@ -595,7 +595,7 @@ function discount_when_quantity_greater_than_10()
 			$total_qtyt_cart=$woocommerce->cart->get_cart_contents_count();
 			$total_qtyt=$total_qtyt_cart+$order_quantity_test;
 			
-			if( $total_qtyt <= (GLOW_BROCHURE_PROFIT_MIN_ITEMS - 1)  ) {
+			if( $total_qtyt <= (GLOW_BROCHURE_PROFIT_MIN_ITEMS - 1) && ! glow_brochure_earned_50_before( $IDT ) ) {
 				$amount=$woocommerce->cart->subtotal;
 				 $to_widthdraw = floatval ($amount) * floatval (40) / 100;
 				/*$coupon_code = 'fundraiser40';*/
@@ -605,7 +605,7 @@ function discount_when_quantity_greater_than_10()
 				}*/
 				/*echo '<div class="woocommerce_message"><strong>Fundraiser discount 40% Discount has been Applied!</strong></div>';*/
 		   }
-		   else if($total_qtyt > (GLOW_BROCHURE_PROFIT_MIN_ITEMS - 1)  )
+		   else if( $total_qtyt > (GLOW_BROCHURE_PROFIT_MIN_ITEMS - 1) || glow_brochure_earned_50_before( $IDT ) )
 		   {
 			     $_SESSION['glow_catalog_session']='Yes';
 			   $amount=$woocommerce->cart->subtotal;

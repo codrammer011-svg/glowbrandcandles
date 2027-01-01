@@ -25,3 +25,23 @@ function glow_brochure_order_quantity($order) {
     }
     return $quantity;
 }
+
+/**
+ * An add-on brochure order keeps the profit rate of the group's earlier brochure
+ * order: once a live brochure order earned 50%, later ones do too. Cancelled and
+ * unpaid orders do not count.
+ */
+function glow_brochure_earned_50_before($fundraiser_id) {
+    if (!$fundraiser_id || !function_exists('wc_get_orders')) {
+        return false;
+    }
+    $statuses = array_diff(array_keys(wc_get_order_statuses()), array('wc-cancelled', 'wc-failed', 'wc-pending', 'wc-refunded', 'wc-checkout-draft'));
+    return (bool) wc_get_orders(array(
+        'customer_id' => (int) $fundraiser_id,
+        'status'      => $statuses,
+        'meta_key'    => 'new_catalog_order_50_percent',
+        'meta_value'  => 'Yes',
+        'limit'       => 1,
+        'return'      => 'ids',
+    ));
+}
